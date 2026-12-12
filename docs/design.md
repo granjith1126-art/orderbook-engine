@@ -1,0 +1,77 @@
+# Design notes (v1)
+
+This document explains how the v1 engine works and why. Read it next to
+`include/obe/v1/order_book.hpp` and `src/v1/order_book.cpp`.
+
+## 1. The request flow
+
+Every request goes through the same four steps:
+
+1. **Validate.** Bad requests are rejected and change nothing.
+2. **Match.** Trade against the opposite side, best price first, while the
+   prices cross.
+3. **Rest.** Any quantity left on a limit order is added to the back of its
+   price level's queue. A market order's remainder is cancelled instead.
+4. **Publish.** If the best bid or best ask changed, send one top-of-book
+   event (never one per trade).
+
+## 2. Data structures
+
+```
+bids_  std::map<Price, Level, std::greater<>>   begin() = highest bid
+asks_  std::map<Price, Level, std::less<>>      begin() = lowest ask
+Level  { std::list<Order> orders; Qty total_qty; }
+index_ std::unordered_map<OrderId, Locator{side, price, list iterator}>
+```
+
+* `std::map` keeps prices sorted, so the best price is always `begin()`.
+  Choosing the comparator per side means the matching loop is identical for
+  buys and sells (it is a template over the map type).
+* `std::list` gives FIFO order and, crucially, iterators that stay valid when
+  other orders are added or removed. The index stores that iterator, so
+  cancel is O(1) to find and O(1) to unlink.
+* `total_qty` per level is kept up to date on every change, so top-of-book
+  and depth queries never loop over orders.
+
+## 3. Decisions worth defending in an interview
+
+* **Integer prices.** Floating point cannot represent 0.05 exactly, and an
+  order book compares prices constantly. Ticks/paise as `int64_t` are exact.
+* **Trade at the maker's price.** The resting order set the price first; the
+  incoming order agreed to pay at least that. This is the universal rule.
+* **Modify semantics.** Reducing size at the same price keeps queue
+  position (nobody is harmed). Increasing size or changing price goes to the
+  back of the queue, otherwise traders could jump the queue cheaply. A
+  re-priced order can trade immediately if it now crosses.
+* **One top-of-book event per request.** A market order that sweeps five
+  levels produces five trades but one best-bid/ask update, which is what a
+  market-data consumer wants.
+* **Events through a listener, not printing.** Keeps matching logic free of
+  I/O. The benchmark uses a listener that does nothing.
+* **A concept for the interface.** v2-v4 must satisfy `obe::OrderBook`, and
+  the tests and benchmark are templates over it, so every version gets the
+  same tests and the same benchmark for free.
+
+## 4. Known limitations of v1 (fixed in later versions)
+
+* Every new resting order allocates memory (list node, maybe a map node and
+  a hash-map node). Allocation is slow and unpredictable, which shows up in
+  the p99.99 latency. v3 preallocates everything.
+* `std::map` and `std::list` nodes are scattered in memory, so walking them
+  causes cache misses. v2/v4 use contiguous arrays.
+* Virtual listener calls cannot be inlined. v4 makes the listener a template
+  parameter.
+* Not thread-safe by design: a matching engine normally runs one instrument
+  on one pinned thread, which is faster than locking.
+* No self-trade prevention, no price bands, no iceberg/stop orders yet.
+
+## 5. How correctness is checked
+
+* 27 rule-by-rule unit tests (price priority, time priority, partial fills,
+  multi-level sweeps, market remainder, cancel/modify cases, validation,
+  top-of-book events).
+* A randomised test replays 200,000 generated requests and after every one
+  checks the book is never crossed (best bid < best ask) and that the
+  top-of-book agrees with the level totals.
+* CI builds on GCC, Clang and MSVC and runs the tests again under
+  AddressSanitizer and UndefinedBehaviorSanitizer.

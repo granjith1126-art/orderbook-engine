@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest,  cxx: g++,     name: "Linux GCC" }
+          - { os: ubuntu-latest,  cxx: clang++, name: "Linux Clang" }
+          - { os: windows-latest, cxx: "",      name: "Windows MSVC" }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.cxx }}" ]; then export CXX=${{ matrix.cxx }}; fi
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --config Release -j 4
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Demo
+        shell: bash
+        run: ./build/obe_demo || ./build/Release/obe_demo.exe
+      - name: Quick benchmark
+        shell: bash
+        run: ./build/obe_bench --orders 200000 --warmup 50000 || ./build/Release/obe_bench.exe --orders 200000 --warmup 50000
+
+  sanitizers:
+    name: Linux ASan + UBSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DOBE_SANITIZE=ON -DOBE_BUILD_BENCH=OFF
+      - run: cmake --build build -j 4
+      - run: ctest --test-dir build --output-on-failure
