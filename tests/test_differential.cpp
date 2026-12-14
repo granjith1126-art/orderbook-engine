@@ -1,0 +1,76 @@
+// test_differential.cpp - "differential testing": feed the exact same random
+// stream to v1 (the simple reference) and v2 (the faster version) and require
+// that they report exactly the same events, in the same order.
+//
+// v1 is easy to trust because it is simple. If v2 ever disagrees with it on
+// a single trade, price or quantity, this test fails and prints where.
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "obe/sim/order_generator.hpp"
+#include "obe/v1/order_book.hpp"
+#include "obe/v2/order_book.hpp"
+
+namespace obe {
+namespace {
+
+// Turns every event into one line of text, so two logs can be compared
+// with a plain ==.
+class LogListener final : public EventListener {
+ public:
+  void on_order_rested(OrderId id, Side s, Price p, Qty q) override { add("REST", id, int(s), p, q); }
+  void on_modified(OrderId id, Price p, Qty q) override { add("MOD", id, 0, p, q); }
+  void on_trade(const Trade& t) override {
+    add("TRADE", t.taker_id, int(t.taker_side), t.price, t.qty, t.maker_id);
+  }
+  void on_cancelled(OrderId id, Qty q) override { add("CXL", id, 0, 0, q); }
+  void on_rejected(OrderId id, RejectReason r) override { add("REJ", id, int(r), 0, 0); }
+  void on_top_of_book(const TopOfBook& b) override {
+    add("TOB", 0, 0, b.bid_price, b.bid_qty, static_cast<std::uint64_t>(b.ask_price),
+        static_cast<std::uint64_t>(b.ask_qty));
+  }
+
+  std::vector<std::string> lines;
+
+ private:
+  void add(const char* kind, std::uint64_t a, int b, std::int64_t c, std::int64_t d, std::uint64_t e = 0,
+           std::uint64_t f = 0) {
+    std::ostringstream os;
+    os << kind << ' ' << a << ' ' << b << ' ' << c << ' ' << d << ' ' << e << ' ' << f;
+    lines.push_back(os.str());
+  }
+};
+
+template <class Book>
+std::vector<std::string> replay(const std::vector<sim::Command>& cmds, std::vector<std::size_t>* sizes) {
+  LogListener log;
+  Book book{log};
+  for (const auto& c : cmds) {
+    sim::apply(book, c);
+    sizes->push_back(book.order_count());
+  }
+  return log.lines;
+}
+
+TEST(Differential, V2MatchesV1EventForEvent) {
+  for (std::uint64_t seed : {1u, 2u, 3u}) {
+    const auto cmds = sim::OrderGenerator({.seed = seed}).generate(100'000);
+    std::vector<std::size_t> sizes1, sizes2;
+    const auto log1 = replay<v1::OrderBook>(cmds, &sizes1);
+    const auto log2 = replay<v2::OrderBook>(cmds, &sizes2);
+
+    ASSERT_EQ(sizes1, sizes2) << "order counts diverged, seed " << seed;
+    ASSERT_EQ(log1.size(), log2.size()) << "different number of events, seed " << seed;
+    for (std::size_t i = 0; i < log1.size(); ++i) {
+      ASSERT_EQ(log1[i], log2[i]) << "first difference at event " << i << ", seed " << seed;
+    }
+    EXPECT_GT(log1.size(), cmds.size());  // sanity: plenty of events were compared
+  }
+}
+
+}  // namespace
+}  // namespace obe

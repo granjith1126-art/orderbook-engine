@@ -75,3 +75,20 @@ index_ std::unordered_map<OrderId, Locator{side, price, list iterator}>
   top-of-book agrees with the level totals.
 * CI builds on GCC, Clang and MSVC and runs the tests again under
   AddressSanitizer and UndefinedBehaviorSanitizer.
+
+## 6. v2: array price levels
+
+v2 replaces the two `std::map`s with two `std::vector<Level>`, one slot per
+possible price: `index = (price - min_price) / tick_size`. The best bid and
+best ask are stored as indexes. When the best level empties, v2 scans towards
+worse prices for the next non-empty slot. A counter of live levels lets it
+skip the scan when a side becomes completely empty.
+
+* **Why faster:** finding a level is arithmetic instead of a tree walk, and
+  neighbouring prices sit next to each other in memory.
+* **Cost:** memory grows with the price range, not the number of orders.
+  Prices outside the range, or off the tick grid, are rejected with
+  `PriceOutOfRange`, the same idea as an exchange's daily price band.
+* **Correctness:** all v1 unit tests run on v2 unchanged, and
+  `tests/test_differential.cpp` replays 300,000 random requests through both
+  and requires identical events, one by one.

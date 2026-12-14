@@ -4,9 +4,9 @@ A limit order book and matching engine written in C++20, built step by step
 from a simple, obviously-correct version towards a low-latency one, with tests
 and benchmarks at every step.
 
-> Status: **phase 1 (v1) complete**: correct matching engine, unit tests,
-> realistic order generator, latency benchmark, demo. Optimised versions are
-> next (see [Roadmap](#roadmap)).
+> Status: **v1 and v2 complete**, each with unit tests, a differential test
+> against v1, and benchmarks. Further optimised versions are next (see
+> [Roadmap](#roadmap)).
 
 ## What it does
 
@@ -64,7 +64,12 @@ graph comparing versions). Sanitizer build: add `-DOBE_SANITIZE=ON`.
 
 | | throughput | p50 | p90 | p99 | p99.9 |
 |---|---|---|---|---|---|
-| v1 `std::map` | 13.3 M req/s | 96 ns | 180 ns | 301 ns | 501 ns |
+| v1 `std::map` | 11.2 M req/s | 114 ns | 225 ns | 403 ns | 711 ns |
+| v2 array levels | 13.0 M req/s | 93 ns | 167 ns | 311 ns | 550 ns |
+
+Both rows come from the same run, on the same stream. v2's gain is modest because
+most of the remaining cost is memory allocation (list nodes, hash-map nodes),
+which v3 removes.
 
 The far tail (p99.99 around 17 µs) is mostly memory allocation and the
 operating system interrupting the process; removing that is exactly what v3
@@ -78,11 +83,13 @@ include/obe/
   events.hpp              Trade, TopOfBook, EventListener (what the book reports)
   order_book_concept.hpp  C++20 concept: the API every book version must have
   v1/order_book.hpp       v1 book: std::map price levels + std::list FIFO queues
+  v2/order_book.hpp       v2 book: flat array of price levels indexed by tick
   sim/order_generator.hpp realistic random order stream + apply() helper
 src/
   v1/order_book.cpp       v1 matching logic
+  v2/order_book.cpp       v2 matching logic
   sim/order_generator.cpp generator implementation
-tests/                    GoogleTest unit tests + randomised invariant test
+tests/                    unit tests (run on every version), v2-only tests, v1-vs-v2 differential test
 bench/                    latency/throughput benchmark
 apps/demo.cpp             readable demo that prints the ladder after each step
 docs/design.md            how and why it is built this way
@@ -91,10 +98,10 @@ docs/design.md            how and why it is built this way
 ## Roadmap
 
 - [x] **v1**: `std::map` price levels, `std::list` queues, `unordered_map` index. Correct and readable; the reference for all later versions.
-- [ ] **v2**: price levels in a flat array indexed by tick (O(1) best-price and level lookup).
+- [x] **v2**: price levels in a flat array indexed by tick (O(1) level lookup, best price tracked by index).
 - [ ] **v3**: preallocated order pool and intrusive lists: zero heap allocation on the hot path.
 - [ ] **v4**: cache-friendly layout (struct-of-arrays, compact orders), listener as a template parameter.
-- [ ] Differential testing: every version replays the same streams and must produce exactly v1's events.
+- [x] Differential testing: every version replays the same streams and must produce exactly v1's events.
 - [ ] Latency graph comparing v1 to v4.
 - [ ] Live terminal view of the book.
 - [ ] TCP gateway with a binary protocol, and a market-data publisher.

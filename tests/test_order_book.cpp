@@ -1,13 +1,14 @@
 // test_order_book.cpp - unit tests for the matching rules.
 //
 // The tests are "typed tests": each one runs against every order book type in
-// `BookTypes`. Today that is only v1; when v2/v3/v4 exist, adding them to the
-// list runs this whole suite against them too.
+// `BookTypes`. Adding a new version to that list runs this whole suite
+// against it too.
 #include <gtest/gtest.h>
 
 #include "obe/order_book_concept.hpp"
 #include "obe/sim/order_generator.hpp"
 #include "obe/v1/order_book.hpp"
+#include "obe/v2/order_book.hpp"
 #include "recording_listener.hpp"
 
 namespace obe {
@@ -16,6 +17,7 @@ namespace {
 using test::RecordingListener;
 
 static_assert(OrderBook<v1::OrderBook>, "v1 must satisfy the OrderBook concept");
+static_assert(OrderBook<v2::OrderBook>, "v2 must satisfy the OrderBook concept");
 
 template <class Book>
 class OrderBookTest : public ::testing::Test {
@@ -24,7 +26,7 @@ class OrderBookTest : public ::testing::Test {
   Book book{events};
 };
 
-using BookTypes = ::testing::Types<v1::OrderBook>;
+using BookTypes = ::testing::Types<v1::OrderBook, v2::OrderBook>;
 TYPED_TEST_SUITE(OrderBookTest, BookTypes);
 
 // Shorthand used throughout.

@@ -30,6 +30,7 @@
 #include "obe/order_book_concept.hpp"
 #include "obe/sim/order_generator.hpp"
 #include "obe/v1/order_book.hpp"
+#include "obe/v2/order_book.hpp"
 
 namespace {
 
@@ -169,6 +170,6 @@ int main(int argc, char** argv) {
               static_cast<long long>(clock_overhead_ns()));
 
   run<obe::v1::OrderBook>("v1 std::map", cmds, opt);
-  // Later: run<obe::v2::OrderBook>("v2 array levels", cmds, opt);  etc.
+  run<obe::v2::OrderBook>("v2 array levels", cmds, opt);
   return 0;
 }

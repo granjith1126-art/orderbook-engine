@@ -34,6 +34,7 @@ enum class RejectReason : std::uint8_t {
   InvalidQuantity,   // quantity <= 0
   InvalidPrice,      // price <= 0 for a limit order
   UnknownOrderId,    // cancel/modify for an id that is not live (never existed, filled, or cancelled)
+  PriceOutOfRange,   // price outside the range a fixed-size book can hold, or off the tick grid (v2+)
 };
 
 constexpr std::string_view to_string(RejectReason r) noexcept {
@@ -42,6 +43,7 @@ constexpr std::string_view to_string(RejectReason r) noexcept {
     case RejectReason::InvalidQuantity:  return "InvalidQuantity";
     case RejectReason::InvalidPrice:     return "InvalidPrice";
     case RejectReason::UnknownOrderId:   return "UnknownOrderId";
+    case RejectReason::PriceOutOfRange:  return "PriceOutOfRange";
   }
   return "?";
 }

@@ -37,6 +37,7 @@ endif()
 # ---- Core library ---------------------------------------------------------
 add_library(obe
   src/v1/order_book.cpp
+  src/v2/order_book.cpp
   src/sim/order_generator.cpp
 )
 target_include_directories(obe PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -72,6 +73,8 @@ if(OBE_BUILD_TESTS)
   add_executable(obe_tests
     tests/test_order_book.cpp
     tests/test_order_generator.cpp
+    tests/test_v2_specific.cpp
+    tests/test_differential.cpp
   )
   target_link_libraries(obe_tests PRIVATE obe obe_warnings GTest::gtest_main)
   include(GoogleTest)
