@@ -116,7 +116,7 @@ void draw(const Book& book, const LiveListener& ev, std::size_t requests, double
   add(line);
   std::snprintf(line, sizeof line, "%srequests %zu | trades %zu | volume %lld | resting orders %zu | %.0f req/s%s",
                 kDim, requests, ev.trades, static_cast<long long>(ev.volume), book.order_count(),
-                elapsed > 0 ? static_cast<double>(requests - kPrefill) / elapsed : 0.0, kReset);
+                elapsed > 0.05 ? static_cast<double>(requests - kPrefill) / elapsed : 0.0, kReset);
   add(line);
   add("");
   add("        BID QTY      PRICE      ASK QTY");
