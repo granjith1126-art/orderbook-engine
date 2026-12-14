@@ -48,6 +48,8 @@ target_link_libraries(obe PRIVATE obe_warnings)
 if(OBE_BUILD_APPS)
   add_executable(obe_demo apps/demo.cpp)
   target_link_libraries(obe_demo PRIVATE obe obe_warnings)
+  add_executable(obe_live apps/live_view.cpp)
+  target_link_libraries(obe_live PRIVATE obe obe_warnings)
 endif()
 
 # ---- Benchmark ------------------------------------------------------------

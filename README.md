@@ -38,6 +38,7 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure   # run the tests
 ./build/obe_demo                             # walk-through with printed events
 ./build/obe_bench                            # throughput + latency percentiles
+./build/obe_live --rate 2000                 # live, auto-refreshing view of the book
 ```
 
 **Windows with Visual Studio 2022 (Developer PowerShell)**
@@ -48,6 +49,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 .\build\Release\obe_demo.exe
 .\build\Release\obe_bench.exe
+.\build\Release\obe_live.exe --rate 2000
 ```
 
 Benchmark options: `--orders N` (default 1,000,000), `--warmup N`, `--seed S`,
@@ -104,6 +106,7 @@ tests/                    unit tests (run on every version), v2-only tests, v1-v
 bench/                    latency/throughput benchmark
 tools/plot_latency.py     draws docs/latency.svg from benchmark CSV (no dependencies)
 apps/demo.cpp             readable demo that prints the ladder after each step
+apps/live_view.cpp        live terminal view: top 10 levels, recent trades, stats
 docs/design.md            how and why it is built this way
 ```
 
@@ -115,7 +118,7 @@ docs/design.md            how and why it is built this way
 - [x] **v4**: compact 32-byte orders, bitmap of non-empty levels, compile-time sides, listener as a template parameter.
 - [x] Differential testing: every version replays the same streams and must produce exactly v1's events.
 - [x] Latency graph comparing v1 to v4.
-- [ ] Live terminal view of the book.
+- [x] Live terminal view of the book (`obe_live`).
 - [ ] TCP gateway with a binary protocol, and a market-data publisher.
 - [ ] Optional: FPGA (Verilog) top-of-book / parser experiment.
 
