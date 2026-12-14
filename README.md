@@ -4,9 +4,8 @@ A limit order book and matching engine written in C++20, built step by step
 from a simple, obviously-correct version towards a low-latency one, with tests
 and benchmarks at every step.
 
-> Status: **v1, v2 and v3 complete**, each with unit tests, a differential test
-> against v1, and benchmarks. Further optimised versions are next (see
-> [Roadmap](#roadmap)).
+> Status: **v1 to v4 complete**, each with unit tests, a differential test
+> against v1, and benchmarks (see [Roadmap](#roadmap)).
 
 ## What it does
 
@@ -55,25 +54,33 @@ Benchmark options: `--orders N` (default 1,000,000), `--warmup N`, `--seed S`,
 and `--csv results.csv` to append a summary row (used later for the latency
 graph comparing versions). Sanitizer build: add `-DOBE_SANITIZE=ON`.
 
-## Benchmark (v1)
+## Benchmark
+
+![Throughput and latency of v1 to v4](docs/latency.svg)
 
 1,000,000 requests after 200,000 warm-up requests; mix of 45% limit, 5% market,
-40% cancel, 10% modify; about 2,600 orders resting in the book. Numbers include
-~28 ns of clock-reading overhead. Measured on a shared 4-core cloud VM (GCC 13,
-`-O3`), so expect some noise; run it on your own machine for real numbers.
+40% cancel, 10% modify; about 2,600 orders resting in the book. Median of 5 runs,
+pinned to one core of a shared 4-core cloud VM (GCC 13, `-O3`). Latency numbers
+include ~28 ns of clock-reading overhead. Run it on your own machine for real numbers.
 
-| | throughput | p50 | p90 | p99 | p99.9 |
+| version | throughput | p50 | p90 | p99 | p99.9 |
 |---|---|---|---|---|---|
-| v1 `std::map` | 11.2 M req/s | 114 ns | 225 ns | 403 ns | 711 ns |
-| v2 array levels | 13.0 M req/s | 93 ns | 167 ns | 311 ns | 550 ns |
+| v1 `std::map` | 11.2 M req/s | 111 ns | 216 ns | 379 ns | 594 ns |
+| v2 array levels | 16.0 M req/s | 89 ns | 158 ns | 279 ns | 455 ns |
+| v3 memory pool | 24.2 M req/s | 84 ns | 132 ns | 273 ns | 447 ns |
+| v4 cache-friendly | 31.9 M req/s | 81 ns | 115 ns | 205 ns | 398 ns |
 
-Both rows come from the same run, on the same stream. v2's gain is modest because
-most of the remaining cost is memory allocation (list nodes, hash-map nodes),
-which v3 removes.
+v4 handles **2.8x** the throughput of v1 and cuts p99 latency by **46%**, with
+identical behaviour (checked event-for-event by the differential test).
+The far tail (p99.99, around 13-20 µs for every version) is the operating system
+interrupting the process on a shared VM, not the engine.
 
-The far tail (p99.99 around 17 µs) is mostly memory allocation and the
-operating system interrupting the process; removing that is exactly what v3
-and v4 are for.
+To redraw the graph:
+
+```bash
+for i in 1 2 3 4 5; do ./build/obe_bench --csv results.csv; done
+python tools/plot_latency.py results.csv docs/latency.svg
+```
 
 ## Project layout
 
@@ -85,6 +92,7 @@ include/obe/
   v1/order_book.hpp       v1 book: std::map price levels + std::list FIFO queues
   v2/order_book.hpp       v2 book: flat array of price levels indexed by tick
   v3/order_book.hpp       v3 book: preallocated order pool, no allocation while matching
+  v4/order_book.hpp       v4 book (header-only template): compact layout, level bitmap
   detail/order_index.hpp  fixed-size open-addressing hash map (OrderId -> pool slot)
   sim/order_generator.hpp realistic random order stream + apply() helper
 src/
@@ -94,6 +102,7 @@ src/
   sim/order_generator.cpp generator implementation
 tests/                    unit tests (run on every version), v2-only tests, v1-vs-v2 differential test
 bench/                    latency/throughput benchmark
+tools/plot_latency.py     draws docs/latency.svg from benchmark CSV (no dependencies)
 apps/demo.cpp             readable demo that prints the ladder after each step
 docs/design.md            how and why it is built this way
 ```
@@ -103,9 +112,9 @@ docs/design.md            how and why it is built this way
 - [x] **v1**: `std::map` price levels, `std::list` queues, `unordered_map` index. Correct and readable; the reference for all later versions.
 - [x] **v2**: price levels in a flat array indexed by tick (O(1) level lookup, best price tracked by index).
 - [x] **v3**: preallocated order pool, intrusive lists and a fixed-size hash index: zero heap allocation after start-up (proved by a test that counts allocations).
-- [ ] **v4**: cache-friendly layout (struct-of-arrays, compact orders), listener as a template parameter.
+- [x] **v4**: compact 32-byte orders, bitmap of non-empty levels, compile-time sides, listener as a template parameter.
 - [x] Differential testing: every version replays the same streams and must produce exactly v1's events.
-- [ ] Latency graph comparing v1 to v4.
+- [x] Latency graph comparing v1 to v4.
 - [ ] Live terminal view of the book.
 - [ ] TCP gateway with a binary protocol, and a market-data publisher.
 - [ ] Optional: FPGA (Verilog) top-of-book / parser experiment.

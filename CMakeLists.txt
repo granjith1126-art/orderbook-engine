@@ -78,6 +78,7 @@ if(OBE_BUILD_TESTS)
     tests/test_differential.cpp
     tests/test_v3_specific.cpp
     tests/test_no_allocation.cpp
+    tests/test_v4_specific.cpp
   )
   target_link_libraries(obe_tests PRIVATE obe obe_warnings GTest::gtest_main)
   include(GoogleTest)

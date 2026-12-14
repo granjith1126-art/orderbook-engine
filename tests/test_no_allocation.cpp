@@ -15,6 +15,7 @@
 #include "obe/sim/order_generator.hpp"
 #include "obe/v1/order_book.hpp"
 #include "obe/v3/order_book.hpp"
+#include "obe/v4/order_book.hpp"
 
 namespace {
 std::atomic<long> g_allocations{0};
@@ -55,6 +56,11 @@ long allocations_while_processing(const std::vector<sim::Command>& cmds) {
 TEST(NoAllocation, V3NeverAllocatesWhileMatching) {
   const auto cmds = sim::OrderGenerator({.seed = 11}).generate(300'000);
   EXPECT_EQ(allocations_while_processing<v3::OrderBook>(cmds), 0);
+}
+
+TEST(NoAllocation, V4NeverAllocatesWhileMatching) {
+  const auto cmds = sim::OrderGenerator({.seed = 12}).generate(300'000);
+  EXPECT_EQ(allocations_while_processing<v4::BasicOrderBook<NullListener>>(cmds), 0);
 }
 
 TEST(NoAllocation, V1AllocatesForComparison) {

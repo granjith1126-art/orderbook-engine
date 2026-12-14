@@ -16,6 +16,7 @@
 #include "obe/v1/order_book.hpp"
 #include "obe/v2/order_book.hpp"
 #include "obe/v3/order_book.hpp"
+#include "obe/v4/order_book.hpp"
 
 namespace obe {
 namespace {
@@ -78,6 +79,9 @@ void expect_same_as_v1() {
 
 TEST(Differential, V2MatchesV1EventForEvent) { expect_same_as_v1<v2::OrderBook>(); }
 TEST(Differential, V3MatchesV1EventForEvent) { expect_same_as_v1<v3::OrderBook>(); }
+TEST(Differential, V4MatchesV1EventForEvent) { expect_same_as_v1<v4::OrderBook>(); }
+// v4 with the listener type known at compile time (the fast path).
+TEST(Differential, V4TemplatedListenerMatchesV1) { expect_same_as_v1<v4::BasicOrderBook<LogListener>>(); }
 
 }  // namespace
 }  // namespace obe

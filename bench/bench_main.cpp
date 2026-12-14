@@ -32,6 +32,7 @@
 #include "obe/v1/order_book.hpp"
 #include "obe/v2/order_book.hpp"
 #include "obe/v3/order_book.hpp"
+#include "obe/v4/order_book.hpp"
 
 namespace {
 
@@ -173,5 +174,7 @@ int main(int argc, char** argv) {
   run<obe::v1::OrderBook>("v1 std::map", cmds, opt);
   run<obe::v2::OrderBook>("v2 array levels", cmds, opt);
   run<obe::v3::OrderBook>("v3 memory pool", cmds, opt);
+  // v4 is told the listener type, so empty NullListener calls compile away.
+  run<obe::v4::BasicOrderBook<obe::NullListener>>("v4 cache-friendly", cmds, opt);
   return 0;
 }

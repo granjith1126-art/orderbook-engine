@@ -10,6 +10,7 @@
 #include "obe/v1/order_book.hpp"
 #include "obe/v2/order_book.hpp"
 #include "obe/v3/order_book.hpp"
+#include "obe/v4/order_book.hpp"
 #include "recording_listener.hpp"
 
 namespace obe {
@@ -20,6 +21,7 @@ using test::RecordingListener;
 static_assert(OrderBook<v1::OrderBook>, "v1 must satisfy the OrderBook concept");
 static_assert(OrderBook<v2::OrderBook>, "v2 must satisfy the OrderBook concept");
 static_assert(OrderBook<v3::OrderBook>, "v3 must satisfy the OrderBook concept");
+static_assert(OrderBook<v4::OrderBook>, "v4 must satisfy the OrderBook concept");
 
 template <class Book>
 class OrderBookTest : public ::testing::Test {
@@ -28,7 +30,7 @@ class OrderBookTest : public ::testing::Test {
   Book book{events};
 };
 
-using BookTypes = ::testing::Types<v1::OrderBook, v2::OrderBook, v3::OrderBook>;
+using BookTypes = ::testing::Types<v1::OrderBook, v2::OrderBook, v3::OrderBook, v4::OrderBook>;
 TYPED_TEST_SUITE(OrderBookTest, BookTypes);
 
 // Shorthand used throughout.

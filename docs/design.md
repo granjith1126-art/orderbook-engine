@@ -114,3 +114,30 @@ was 8 MB, larger than the CPU cache, and v3's median latency was worse than
 v2's even though throughput was better. Every id lookup was a cache miss.
 Sizing it to 65,536 orders (2 MB) fixed it. Bigger preallocation is not free;
 it has to fit the cache.
+
+## 8. v4: the last nanoseconds
+
+* **Listener as a template parameter.** `BasicOrderBook<Listener>` calls the
+  listener directly, so the compiler can inline it. With `NullListener` the
+  event calls vanish. `v4::OrderBook` is `BasicOrderBook<EventListener>` for
+  code that still wants the virtual interface.
+* **Bitmap of non-empty levels.** One bit per price. Finding the next best
+  level reads 64 prices per word and uses `std::countr_zero` /
+  `std::countl_zero` (single CPU instructions) to find the first set bit.
+* **Compact structs.** An order is 32 bytes (the price is implied by the level
+  index), so two fit in a 64-byte cache line. A level is 24 bytes.
+* **Compile-time sides.** `match<Side, HasLimit>` is instantiated four times,
+  so the fill loop has no "is this a buy?" or "is there a limit?" branches.
+
+Result (see README): v1 -> v4 is 11.2 -> 31.9 million requests/sec and p99
+379 -> 205 ns, with identical output.
+
+## 9. How the benchmark is measured, and its limits
+
+* The request stream is generated before timing starts.
+* Each version first replays 200,000 warm-up requests.
+* Latency: `steady_clock` around every request. Reading the clock costs ~28 ns
+  and is included; a production setup would use the CPU's cycle counter
+  (`rdtsc`) and a dedicated, isolated core.
+* Throughput: a second, fresh run with no per-request timing.
+* Run several times and take the median: a shared VM is noisy.

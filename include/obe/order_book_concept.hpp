@@ -18,9 +18,11 @@
 
 namespace obe {
 
+// (How a book is constructed is left out on purpose: v4 takes its listener
+// type as a template parameter, so it is built from that type, not from a
+// plain EventListener&.)
 template <class Book>
 concept OrderBook =
-    std::constructible_from<Book, EventListener&> &&
     requires(Book book, const Book cbook, OrderId id, Side side, Price price, Qty qty) {
       // Requests. Each returns true if accepted, false if rejected.
       { book.add_limit(id, side, price, qty) } -> std::same_as<bool>;
