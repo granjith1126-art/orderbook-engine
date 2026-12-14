@@ -92,3 +92,25 @@ skip the scan when a side becomes completely empty.
 * **Correctness:** all v1 unit tests run on v2 unchanged, and
   `tests/test_differential.cpp` replays 300,000 random requests through both
   and requires identical events, one by one.
+
+## 7. v3: no memory allocation while matching
+
+v3 allocates all memory in its constructor and never again:
+
+* **Order pool:** a `std::vector<Order>` with `max_orders` slots. Free slots
+  form a stack (the "free list") linked through each order's `next` field.
+* **Intrusive lists:** each price level stores the slot numbers of its first
+  and last order, and each order stores its neighbours' slot numbers. Adding
+  or removing an order only rewrites a few integers.
+* **Fixed-size hash index:** `detail::OrderIndex` uses open addressing with
+  linear probing, is kept at most half full, and deletes with backward
+  shifting so no tombstones build up.
+* **Proof:** `tests/test_no_allocation.cpp` replaces global `operator new`
+  with a counting version and checks v3 makes zero allocations over 300,000
+  requests (and that v1 makes thousands, so the counter really works).
+
+**A lesson from the benchmark:** with room for 262,144 orders, the hash index
+was 8 MB, larger than the CPU cache, and v3's median latency was worse than
+v2's even though throughput was better. Every id lookup was a cache miss.
+Sizing it to 65,536 orders (2 MB) fixed it. Bigger preallocation is not free;
+it has to fit the cache.

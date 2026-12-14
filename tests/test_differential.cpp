@@ -1,9 +1,10 @@
 // test_differential.cpp - "differential testing": feed the exact same random
-// stream to v1 (the simple reference) and v2 (the faster version) and require
+// stream to v1 (the simple reference) and a faster version, and require
 // that they report exactly the same events, in the same order.
 //
-// v1 is easy to trust because it is simple. If v2 ever disagrees with it on
+// v1 is easy to trust because it is simple. If a faster version disagrees on
 // a single trade, price or quantity, this test fails and prints where.
+// Every new version gets one line at the bottom of this file.
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -14,6 +15,7 @@
 #include "obe/sim/order_generator.hpp"
 #include "obe/v1/order_book.hpp"
 #include "obe/v2/order_book.hpp"
+#include "obe/v3/order_book.hpp"
 
 namespace obe {
 namespace {
@@ -56,12 +58,14 @@ std::vector<std::string> replay(const std::vector<sim::Command>& cmds, std::vect
   return log.lines;
 }
 
-TEST(Differential, V2MatchesV1EventForEvent) {
+// Compares `Book` against v1 on three different random streams.
+template <class Book>
+void expect_same_as_v1() {
   for (std::uint64_t seed : {1u, 2u, 3u}) {
     const auto cmds = sim::OrderGenerator({.seed = seed}).generate(100'000);
     std::vector<std::size_t> sizes1, sizes2;
     const auto log1 = replay<v1::OrderBook>(cmds, &sizes1);
-    const auto log2 = replay<v2::OrderBook>(cmds, &sizes2);
+    const auto log2 = replay<Book>(cmds, &sizes2);
 
     ASSERT_EQ(sizes1, sizes2) << "order counts diverged, seed " << seed;
     ASSERT_EQ(log1.size(), log2.size()) << "different number of events, seed " << seed;
@@ -71,6 +75,9 @@ TEST(Differential, V2MatchesV1EventForEvent) {
     EXPECT_GT(log1.size(), cmds.size());  // sanity: plenty of events were compared
   }
 }
+
+TEST(Differential, V2MatchesV1EventForEvent) { expect_same_as_v1<v2::OrderBook>(); }
+TEST(Differential, V3MatchesV1EventForEvent) { expect_same_as_v1<v3::OrderBook>(); }
 
 }  // namespace
 }  // namespace obe

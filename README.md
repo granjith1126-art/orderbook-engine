@@ -4,7 +4,7 @@ A limit order book and matching engine written in C++20, built step by step
 from a simple, obviously-correct version towards a low-latency one, with tests
 and benchmarks at every step.
 
-> Status: **v1 and v2 complete**, each with unit tests, a differential test
+> Status: **v1, v2 and v3 complete**, each with unit tests, a differential test
 > against v1, and benchmarks. Further optimised versions are next (see
 > [Roadmap](#roadmap)).
 
@@ -84,10 +84,13 @@ include/obe/
   order_book_concept.hpp  C++20 concept: the API every book version must have
   v1/order_book.hpp       v1 book: std::map price levels + std::list FIFO queues
   v2/order_book.hpp       v2 book: flat array of price levels indexed by tick
+  v3/order_book.hpp       v3 book: preallocated order pool, no allocation while matching
+  detail/order_index.hpp  fixed-size open-addressing hash map (OrderId -> pool slot)
   sim/order_generator.hpp realistic random order stream + apply() helper
 src/
   v1/order_book.cpp       v1 matching logic
   v2/order_book.cpp       v2 matching logic
+  v3/order_book.cpp       v3 matching logic
   sim/order_generator.cpp generator implementation
 tests/                    unit tests (run on every version), v2-only tests, v1-vs-v2 differential test
 bench/                    latency/throughput benchmark
@@ -99,7 +102,7 @@ docs/design.md            how and why it is built this way
 
 - [x] **v1**: `std::map` price levels, `std::list` queues, `unordered_map` index. Correct and readable; the reference for all later versions.
 - [x] **v2**: price levels in a flat array indexed by tick (O(1) level lookup, best price tracked by index).
-- [ ] **v3**: preallocated order pool and intrusive lists: zero heap allocation on the hot path.
+- [x] **v3**: preallocated order pool, intrusive lists and a fixed-size hash index: zero heap allocation after start-up (proved by a test that counts allocations).
 - [ ] **v4**: cache-friendly layout (struct-of-arrays, compact orders), listener as a template parameter.
 - [x] Differential testing: every version replays the same streams and must produce exactly v1's events.
 - [ ] Latency graph comparing v1 to v4.

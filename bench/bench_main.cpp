@@ -31,6 +31,7 @@
 #include "obe/sim/order_generator.hpp"
 #include "obe/v1/order_book.hpp"
 #include "obe/v2/order_book.hpp"
+#include "obe/v3/order_book.hpp"
 
 namespace {
 
@@ -171,5 +172,6 @@ int main(int argc, char** argv) {
 
   run<obe::v1::OrderBook>("v1 std::map", cmds, opt);
   run<obe::v2::OrderBook>("v2 array levels", cmds, opt);
+  run<obe::v3::OrderBook>("v3 memory pool", cmds, opt);
   return 0;
 }
