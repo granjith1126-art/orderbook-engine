@@ -39,6 +39,8 @@ add_library(obe
   src/v1/order_book.cpp
   src/v2/order_book.cpp
   src/v3/order_book.cpp
+  src/net/protocol.cpp
+  src/net/gateway.cpp
   src/sim/order_generator.cpp
 )
 target_include_directories(obe PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -50,6 +52,14 @@ if(OBE_BUILD_APPS)
   target_link_libraries(obe_demo PRIVATE obe obe_warnings)
   add_executable(obe_live apps/live_view.cpp)
   target_link_libraries(obe_live PRIVATE obe obe_warnings)
+  add_executable(obe_server apps/gateway_server.cpp)
+  target_link_libraries(obe_server PRIVATE obe obe_warnings)
+  add_executable(obe_client apps/gateway_client.cpp)
+  target_link_libraries(obe_client PRIVATE obe obe_warnings)
+  if(WIN32)
+    target_link_libraries(obe_server PRIVATE ws2_32)
+    target_link_libraries(obe_client PRIVATE ws2_32)
+  endif()
 endif()
 
 # ---- Benchmark ------------------------------------------------------------
@@ -81,6 +91,8 @@ if(OBE_BUILD_TESTS)
     tests/test_v3_specific.cpp
     tests/test_no_allocation.cpp
     tests/test_v4_specific.cpp
+    tests/test_protocol.cpp
+    tests/test_gateway.cpp
   )
   target_link_libraries(obe_tests PRIVATE obe obe_warnings GTest::gtest_main)
   include(GoogleTest)

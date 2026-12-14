@@ -1,0 +1,92 @@
+// gateway_server.cpp - TCP server that runs the matching engine.
+//
+// Usage: obe_server [--port 9000]
+//
+// One thread, one loop: select() waits until a socket has data, the bytes go
+// to the Gateway (which talks to the order book), and whatever the Gateway
+// wants to send is written back. A single-threaded loop is how many real
+// matching engines work: no locks, and every request is handled in arrival
+// order, which is exactly what price-time priority needs.
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <vector>
+
+#include "obe/net/gateway.hpp"
+#include "obe/net/socket.hpp"
+
+using namespace obe::net;
+
+int main(int argc, char** argv) {
+  std::uint16_t port = 9000;
+  for (int i = 1; i + 1 < argc; ++i) {
+    if (!std::strcmp(argv[i], "--port")) port = static_cast<std::uint16_t>(std::atoi(argv[++i]));
+  }
+
+  [[maybe_unused]] NetInit net;  // starts Winsock on Windows; does nothing elsewhere
+  socket_t listener = listen_on(port);
+  if (listener == kInvalidSocket) {
+    std::fprintf(stderr, "could not listen on port %u\n", port);
+    return 1;
+  }
+  std::printf("matching engine gateway listening on port %u (Ctrl+C to stop)\n", port);
+
+  Gateway gateway;
+  std::map<ClientId, socket_t> clients;
+  ClientId next_client = 1;
+  std::vector<std::uint8_t> buf(64 * 1024);
+
+  auto drop = [&](ClientId id) {
+    close_socket(clients[id]);
+    clients.erase(id);
+    gateway.on_disconnect(id);  // cancels its resting orders
+    std::printf("client %u disconnected (%zu connected)\n", id, clients.size());
+  };
+
+  while (true) {
+    // 1. Wait until the listener or a client socket is readable.
+    fd_set readable;
+    FD_ZERO(&readable);
+    FD_SET(listener, &readable);
+    socket_t max_fd = listener;
+    for (const auto& [id, s] : clients) {
+      FD_SET(s, &readable);
+      if (s > max_fd) max_fd = s;
+    }
+    if (select(static_cast<int>(max_fd + 1), &readable, nullptr, nullptr, nullptr) < 0) break;
+
+    // 2. New connection?
+    if (FD_ISSET(listener, &readable)) {
+      socket_t s = accept(listener, nullptr, nullptr);
+      if (s != kInvalidSocket) {
+        set_no_delay(s);
+        const ClientId id = next_client++;
+        clients[id] = s;
+        gateway.on_connect(id);
+        std::printf("client %u connected (%zu connected)\n", id, clients.size());
+      }
+    }
+
+    // 3. Data from clients.
+    std::vector<ClientId> to_drop;
+    for (const auto& [id, s] : clients) {
+      if (!FD_ISSET(s, &readable)) continue;
+      const long n = recv_some(s, buf.data(), buf.size());
+      if (n <= 0 || !gateway.on_bytes(id, std::span<const std::uint8_t>(buf.data(), static_cast<std::size_t>(n)))) {
+        to_drop.push_back(id);
+      }
+    }
+    for (ClientId id : to_drop) drop(id);
+
+    // 4. Flush replies and market data to every client.
+    to_drop.clear();
+    for (const auto& [id, s] : clients) {
+      const auto out = gateway.take_output(id);
+      if (!out.empty() && !send_all(s, out.data(), out.size())) to_drop.push_back(id);
+    }
+    for (ClientId id : to_drop) drop(id);
+  }
+  close_socket(listener);
+  return 0;
+}

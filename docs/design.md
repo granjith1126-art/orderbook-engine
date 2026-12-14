@@ -141,3 +141,33 @@ Result (see README): v1 -> v4 is 11.2 -> 31.9 million requests/sec and p99
   (`rdtsc`) and a dedicated, isolated core.
 * Throughput: a second, fresh run with no per-request timing.
 * Run several times and take the median: a shared VM is noisy.
+
+## 10. The TCP gateway and market data
+
+```
+obe_client --TCP--> obe_server: select() loop --bytes--> Gateway --calls--> v4 book
+                                                  <--bytes--         <--events--
+```
+
+* **Binary protocol** (`net/protocol.hpp`): 1-byte type + fixed-size
+  little-endian body. Fixed sizes make framing trivial: read the type, wait
+  until that many bytes have arrived. Real exchanges use binary protocols for
+  the same reason (no text parsing).
+* **Gateway without sockets** (`net/gateway.hpp`): it is fed bytes and hands
+  back bytes, so every rule is unit-tested without a network, including
+  messages split across TCP packets.
+* **Id mapping:** clients pick their own order ids; the gateway assigns
+  unique internal ids, so two clients can both use id 1.
+* **Private vs public:** fills, rests, cancels and rejects go only to the order's
+  owner. Top-of-book updates and anonymous trade prints go to everyone. That is
+  the split between an order-entry session and a market-data feed.
+* **Cancel-on-disconnect:** a dropped client's resting orders are cancelled.
+* **Single thread:** one `select()` loop handles every client in arrival order.
+  No locks are needed, and arrival order is the "time" in price-time priority.
+* **Measured:** round trip over localhost TCP (client -> server -> book ->
+  client) is ~37 µs median on the cloud VM. Almost all of that is the kernel's
+  network stack, about 400x the engine's own ~80 ns. That is why HFT systems use
+  kernel-bypass networking (e.g. Solarflare/onload, DPDK) or FPGAs.
+* **Message order:** private reports for a request arrive in the order the book
+  produced them (fills, then rested), and the final Accepted or Rejected comes
+  last, so a client knows a request is finished when it sees one.
