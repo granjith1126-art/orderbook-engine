@@ -39,4 +39,21 @@ concept OrderBook =
       { cbook.level_count(side) } -> std::same_as<std::size_t>;
     };
 
+// A book that also has self-trade prevention, iceberg orders and stop orders.
+//
+// v1 and v4 have them: v1 is the readable reference and v4 the fast version
+// checked against it. v2 and v3 are steps on the way from one to the other, kept
+// to show what each speed idea is worth, so they stay with the basic interface.
+template <class Book>
+concept AdvancedOrderBook =
+    OrderBook<Book> && requires(Book book, const Book cbook, OrderId id, Side side, Price price, Price stop,
+                                Qty qty, Qty visible, OwnerId owner) {
+      { book.add_limit(id, side, price, qty, owner) } -> std::same_as<bool>;
+      { book.add_market(id, side, qty, owner) } -> std::same_as<bool>;
+      { book.add_iceberg(id, side, price, qty, visible, owner) } -> std::same_as<bool>;
+      { book.add_stop(id, side, stop, qty, owner) } -> std::same_as<bool>;
+      { book.add_stop_limit(id, side, stop, price, qty, owner) } -> std::same_as<bool>;
+      { cbook.stop_count() } -> std::same_as<std::size_t>;
+    };
+
 }  // namespace obe

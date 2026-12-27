@@ -37,6 +37,13 @@ class LogListener final : public EventListener {
         static_cast<std::uint64_t>(b.ask_qty));
   }
 
+  void on_self_trade_prevented(OrderId t, OrderId m, Price p) override { add("STP", t, 0, p, 0, m); }
+  void on_iceberg_refreshed(OrderId id, Side s, Price p, Qty v, Qty h) override {
+    add("ICE", id, int(s), p, v, static_cast<std::uint64_t>(h));
+  }
+  void on_stop_accepted(OrderId id, Side s, Price p, Qty q) override { add("STOP", id, int(s), p, q); }
+  void on_stop_triggered(OrderId id) override { add("TRIG", id, 0, 0, 0); }
+
   std::vector<std::string> lines;
 
  private:
@@ -48,10 +55,11 @@ class LogListener final : public EventListener {
   }
 };
 
-template <class Book>
-std::vector<std::string> replay(const std::vector<sim::Command>& cmds, std::vector<std::size_t>* sizes) {
+template <class Book, class... Options>
+std::vector<std::string> replay(const std::vector<sim::Command>& cmds, std::vector<std::size_t>* sizes,
+                                Options... options) {
   LogListener log;
-  Book book{log};
+  Book book{log, options...};
   for (const auto& c : cmds) {
     sim::apply(book, c);
     sizes->push_back(book.order_count());
@@ -59,14 +67,16 @@ std::vector<std::string> replay(const std::vector<sim::Command>& cmds, std::vect
   return log.lines;
 }
 
-// Compares `Book` against v1 on three different random streams.
-template <class Book>
-void expect_same_as_v1() {
+// Compares `Book` against v1 on three different random streams. `options` are
+// extra constructor arguments for both books.
+template <class Book, class... Options>
+void expect_same_as_v1(sim::GeneratorConfig config = {}, Options... options) {
   for (std::uint64_t seed : {1u, 2u, 3u}) {
-    const auto cmds = sim::OrderGenerator({.seed = seed}).generate(100'000);
+    config.seed = seed;
+    const auto cmds = sim::OrderGenerator(config).generate(100'000);
     std::vector<std::size_t> sizes1, sizes2;
-    const auto log1 = replay<v1::OrderBook>(cmds, &sizes1);
-    const auto log2 = replay<Book>(cmds, &sizes2);
+    const auto log1 = replay<v1::OrderBook>(cmds, &sizes1, options...);
+    const auto log2 = replay<Book>(cmds, &sizes2, options...);
 
     ASSERT_EQ(sizes1, sizes2) << "order counts diverged, seed " << seed;
     ASSERT_EQ(log1.size(), log2.size()) << "different number of events, seed " << seed;
@@ -82,6 +92,16 @@ TEST(Differential, V3MatchesV1EventForEvent) { expect_same_as_v1<v3::OrderBook>(
 TEST(Differential, V4MatchesV1EventForEvent) { expect_same_as_v1<v4::OrderBook>(); }
 // v4 with the listener type known at compile time (the fast path).
 TEST(Differential, V4TemplatedListenerMatchesV1) { expect_same_as_v1<v4::BasicOrderBook<LogListener>>(); }
+
+// Self-trade prevention, iceberg and stop orders, under every policy.
+class DifferentialAdvanced : public ::testing::TestWithParam<StpPolicy> {};
+TEST_P(DifferentialAdvanced, V4MatchesV1) {
+  expect_same_as_v1<v4::OrderBook>({.owners = 5, .p_iceberg = 0.2, .p_stop = 0.1}, GetParam());
+}
+INSTANTIATE_TEST_SUITE_P(Policies, DifferentialAdvanced,
+                         ::testing::Values(StpPolicy::Off, StpPolicy::CancelNewest, StpPolicy::CancelOldest,
+                                           StpPolicy::CancelBoth),
+                         [](const auto& param) { return std::string(to_string(param.param)); });
 
 }  // namespace
 }  // namespace obe

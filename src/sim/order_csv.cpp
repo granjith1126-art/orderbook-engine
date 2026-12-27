@@ -9,7 +9,9 @@
 namespace obe::sim {
 namespace {
 
-constexpr std::array<std::string_view, 4> kTypeNames = {"LIMIT", "MARKET", "CANCEL", "MODIFY"};
+// In the order of enum CommandType.
+constexpr std::array<std::string_view, 7> kTypeNames = {"LIMIT",   "MARKET", "CANCEL",    "MODIFY",
+                                                        "ICEBERG", "STOP",   "STOP_LIMIT"};
 
 // The whole field must be a number: "12x" and "" are errors.
 template <class T>
@@ -25,20 +27,24 @@ std::string to_csv(const Command& c) {
   line += ',' + std::to_string(c.id) + ',';
   line += to_string(c.side);
   line += ',' + std::to_string(c.price) + ',' + std::to_string(c.qty);
+  if (c.extra != 0 || c.owner != kNoOwner) line += ',' + std::to_string(c.extra) + ',' + std::to_string(c.owner);
   return line;
 }
 
 std::optional<Command> parse_csv(std::string_view line) {
   if (!line.empty() && line.back() == '\r') line.remove_suffix(1);  // Windows line ending
 
-  std::array<std::string_view, 5> field;
-  for (std::size_t i = 0; i < field.size(); ++i) {
+  // 5 fields, or 7 with the optional ones.
+  std::array<std::string_view, 7> field;
+  std::size_t count = 0;
+  while (true) {
+    if (count == field.size()) return std::nullopt;  // too many
     const std::size_t comma = line.find(',');
-    const bool last = (i + 1 == field.size());
-    if ((comma == std::string_view::npos) != last) return std::nullopt;  // too few or too many fields
-    field[i] = line.substr(0, comma);
-    if (!last) line.remove_prefix(comma + 1);
+    field[count++] = line.substr(0, comma);
+    if (comma == std::string_view::npos) break;
+    line.remove_prefix(comma + 1);
   }
+  if (count != 5 && count != 7) return std::nullopt;
 
   Command c{};
   std::size_t type = 0;
@@ -53,6 +59,7 @@ std::optional<Command> parse_csv(std::string_view line) {
   if (!parse_number(field[1], c.id) || !parse_number(field[3], c.price) || !parse_number(field[4], c.qty)) {
     return std::nullopt;
   }
+  if (count == 7 && (!parse_number(field[5], c.extra) || !parse_number(field[6], c.owner))) return std::nullopt;
   return c;
 }
 
@@ -66,7 +73,7 @@ std::optional<std::vector<Command>> read_orders(std::istream& in, std::size_t& b
   std::string line;
   for (std::size_t number = 1; std::getline(in, line); ++number) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
-    if (line.empty() || (number == 1 && line == kOrderCsvHeader)) continue;
+    if (line.empty() || (number == 1 && line.starts_with(kOrderCsvHeader))) continue;
     const auto c = parse_csv(line);
     if (!c) {
       bad_line = number;

@@ -21,19 +21,24 @@ std::string market_data(const std::vector<sim::Command>& cmds) {
 }
 
 TEST(Replay, OrdersSurviveARoundTripThroughCsv) {
-  const auto cmds = sim::OrderGenerator({.seed = 5}).generate(20'000);
+  const auto cmds = sim::OrderGenerator({.seed = 5, .owners = 3, .p_iceberg = 0.2, .p_stop = 0.1}).generate(20'000);
   std::stringstream file;
   sim::write_orders(file, cmds);
   std::size_t bad_line = 0;
   const auto loaded = sim::read_orders(file, bad_line);
   ASSERT_TRUE(loaded);
   ASSERT_EQ(loaded->size(), cmds.size());
-  for (std::size_t i = 0; i < cmds.size(); ++i) ASSERT_EQ(sim::to_csv((*loaded)[i]), sim::to_csv(cmds[i]));
+  for (std::size_t i = 0; i < cmds.size(); ++i) {
+    ASSERT_EQ(sim::to_csv((*loaded)[i]), sim::to_csv(cmds[i]));
+    ASSERT_EQ((*loaded)[i].extra, cmds[i].extra);
+    ASSERT_EQ((*loaded)[i].owner, cmds[i].owner);
+  }
 }
 
 TEST(Replay, BadLinesAreReportedByNumber) {
   for (const char* bad : {"LIMIT,1,BUY,100", "LIMIT,1,BUY,100,5,6", "LIMIT,1,BUY,100,5x", "LIMIT,,BUY,100,5",
-                          "HELLO,1,BUY,100,5", "LIMIT,1,HOLD,100,5", "LIMIT,-1,BUY,100,5"}) {
+                          "HELLO,1,BUY,100,5", "LIMIT,1,HOLD,100,5", "LIMIT,-1,BUY,100,5",
+                          "LIMIT,1,BUY,100,5,0,70000", "ICEBERG,1,BUY,100,5,2,1,1"}) {
     std::istringstream file(std::string("type,id,side,price,qty\r\nCANCEL,1,BUY,0,0\r\n\n") + bad + "\n");
     std::size_t bad_line = 0;
     EXPECT_FALSE(sim::read_orders(file, bad_line)) << bad;
@@ -43,8 +48,8 @@ TEST(Replay, BadLinesAreReportedByNumber) {
 
 TEST(Replay, MarketDataFeedFormat) {
   const std::vector<sim::Command> cmds = {
-      {sim::CommandType::AddLimit, 1, Side::Buy, 100, 40},
-      {sim::CommandType::AddMarket, 2, Side::Sell, 0, 10},
+      {sim::CommandType::AddLimit, Side::Buy, kNoOwner, 1, 100, 40},
+      {sim::CommandType::AddMarket, Side::Sell, kNoOwner, 2, 0, 10},
   };
   EXPECT_EQ(market_data<v4::OrderBook>(cmds),
             "seq,event,side,price,qty,bid_price,bid_qty,ask_price,ask_qty\n"

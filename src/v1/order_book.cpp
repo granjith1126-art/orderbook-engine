@@ -7,85 +7,81 @@
 
 namespace obe::v1 {
 
-OrderBook::OrderBook(EventListener& listener) : listener_(listener) {}
+OrderBook::OrderBook(EventListener& listener, StpPolicy stp) : listener_(listener), stp_(stp) {}
+
+bool OrderBook::reject(OrderId id, RejectReason reason) {
+  listener_.on_rejected(id, reason);
+  return false;
+}
 
 // ===========================================================================
 // Requests
 // ===========================================================================
 
-bool OrderBook::add_limit(OrderId id, Side side, Price price, Qty qty) {
+bool OrderBook::add_limit(OrderId id, Side side, Price price, Qty qty, OwnerId owner) {
   // 1. Validate. A rejected request must not change the book at all.
-  if (qty <= 0) {
-    listener_.on_rejected(id, RejectReason::InvalidQuantity);
-    return false;
-  }
-  if (price <= 0) {
-    listener_.on_rejected(id, RejectReason::InvalidPrice);
-    return false;
-  }
-  if (index_.contains(id)) {
-    listener_.on_rejected(id, RejectReason::DuplicateOrderId);
-    return false;
-  }
+  if (qty <= 0) return reject(id, RejectReason::InvalidQuantity);
+  if (price <= 0) return reject(id, RejectReason::InvalidPrice);
+  if (is_live(id)) return reject(id, RejectReason::DuplicateOrderId);
 
-  // 2. Trade against the other side for as long as prices cross.
-  //    A buy matches asks; a sell matches bids.
-  Qty remaining = qty;
-  if (side == Side::Buy) {
-    match(asks_, id, side, price, remaining);
-  } else {
-    match(bids_, id, side, price, remaining);
-  }
+  // 2. Trade against the other side for as long as prices cross, and
+  // 3. put whatever could not trade into the book.
+  execute({id, side, price, qty, owner});
 
-  // 3. Whatever could not trade now waits in the book.
-  if (remaining > 0) {
-    rest(id, side, price, remaining);
-  }
-
-  // 4. Tell market data about a new best bid/ask, if it changed.
-  publish_top_of_book_if_changed();
+  // 4. Trigger stop orders, and tell market data about a new best bid/ask.
+  finish_request();
   return true;
 }
 
-bool OrderBook::add_market(OrderId id, Side side, Qty qty) {
-  if (qty <= 0) {
-    listener_.on_rejected(id, RejectReason::InvalidQuantity);
-    return false;
-  }
-  if (index_.contains(id)) {
-    listener_.on_rejected(id, RejectReason::DuplicateOrderId);
-    return false;
-  }
+bool OrderBook::add_market(OrderId id, Side side, Qty qty, OwnerId owner) {
+  if (qty <= 0) return reject(id, RejectReason::InvalidQuantity);
+  if (is_live(id)) return reject(id, RejectReason::DuplicateOrderId);
 
   // No price limit: std::nullopt means "accept any price".
-  Qty remaining = qty;
-  if (side == Side::Buy) {
-    match(asks_, id, side, std::nullopt, remaining);
-  } else {
-    match(bids_, id, side, std::nullopt, remaining);
-  }
-
-  // A market order never rests. If the other side ran out, the rest is
-  // cancelled. (Real exchanges often add price-band protection here so a
-  // large market order cannot sweep to absurd prices; see README roadmap.)
-  if (remaining > 0) {
-    listener_.on_cancelled(id, remaining);
-  }
-
-  publish_top_of_book_if_changed();
+  execute({id, side, std::nullopt, qty, owner});
+  finish_request();
   return true;
+}
+
+bool OrderBook::add_iceberg(OrderId id, Side side, Price price, Qty qty, Qty visible, OwnerId owner) {
+  if (qty <= 0 || visible <= 0) return reject(id, RejectReason::InvalidQuantity);
+  if (price <= 0) return reject(id, RejectReason::InvalidPrice);
+  if (is_live(id)) return reject(id, RejectReason::DuplicateOrderId);
+
+  execute({id, side, price, qty, owner, visible});
+  finish_request();
+  return true;
+}
+
+bool OrderBook::add_stop(OrderId id, Side side, Price stop_price, Qty qty, OwnerId owner) {
+  if (qty <= 0) return reject(id, RejectReason::InvalidQuantity);
+  if (stop_price <= 0) return reject(id, RejectReason::InvalidPrice);
+  return accept_stop({stop_price, {id, side, std::nullopt, qty, owner}});
+}
+
+bool OrderBook::add_stop_limit(OrderId id, Side side, Price stop_price, Price limit_price, Qty qty,
+                               OwnerId owner) {
+  if (qty <= 0) return reject(id, RejectReason::InvalidQuantity);
+  if (stop_price <= 0 || limit_price <= 0) return reject(id, RejectReason::InvalidPrice);
+  return accept_stop({stop_price, {id, side, limit_price, qty, owner}});
 }
 
 bool OrderBook::cancel(OrderId id) {
+  if (auto stop = stop_index_.find(id); stop != stop_index_.end()) {
+    const Qty qty = stop->second->order.remaining;
+    erase_stop(id);
+    listener_.on_cancelled(id, qty);
+    return true;  // a waiting stop is not in the book, so the best prices are unchanged
+  }
+
   auto found = index_.find(id);
   if (found == index_.end()) {
     // Never existed, already fully filled, or already cancelled.
-    listener_.on_rejected(id, RejectReason::UnknownOrderId);
-    return false;
+    return reject(id, RejectReason::UnknownOrderId);
   }
 
   const Locator loc = found->second;  // copy: remove() erases the map entry
-  const Qty remaining = loc.it->qty;
+  const Qty remaining = loc.it->qty + loc.it->hidden;
   remove(id, loc);
 
   listener_.on_cancelled(id, remaining);
@@ -94,33 +90,28 @@ bool OrderBook::cancel(OrderId id) {
 }
 
 bool OrderBook::modify(OrderId id, Price new_price, Qty new_qty) {
+  if (stop_index_.contains(id)) return reject(id, RejectReason::StopNotModifiable);
   auto found = index_.find(id);
-  if (found == index_.end()) {
-    listener_.on_rejected(id, RejectReason::UnknownOrderId);
-    return false;
-  }
-  if (new_qty <= 0) {
-    // To remove an order, use cancel(). Rejecting keeps the API unambiguous.
-    listener_.on_rejected(id, RejectReason::InvalidQuantity);
-    return false;
-  }
-  if (new_price <= 0) {
-    listener_.on_rejected(id, RejectReason::InvalidPrice);
-    return false;
-  }
+  if (found == index_.end()) return reject(id, RejectReason::UnknownOrderId);
+  // To remove an order, use cancel(). Rejecting keeps the API unambiguous.
+  if (new_qty <= 0) return reject(id, RejectReason::InvalidQuantity);
+  if (new_price <= 0) return reject(id, RejectReason::InvalidPrice);
 
   const Locator loc = found->second;
   Order& order = *loc.it;
+  const Qty open = order.qty + order.hidden;
   listener_.on_modified(id, new_price, new_qty);
 
   // Case 1: same price and not bigger -> shrink in place, keep queue position.
-  if (new_price == loc.price && new_qty <= order.qty) {
-    const Qty reduction = order.qty - new_qty;
-    order.qty = new_qty;
+  if (new_price == loc.price && new_qty <= open) {
+    const Qty from_hidden  = std::min(open - new_qty, order.hidden);
+    const Qty from_visible = open - new_qty - from_hidden;
+    order.hidden -= from_hidden;
+    order.qty    -= from_visible;
     if (loc.side == Side::Buy) {
-      bids_.find(loc.price)->second.total_qty -= reduction;
+      bids_.find(loc.price)->second.total_qty -= from_visible;
     } else {
-      asks_.find(loc.price)->second.total_qty -= reduction;
+      asks_.find(loc.price)->second.total_qty -= from_visible;
     }
     publish_top_of_book_if_changed();
     return true;
@@ -128,20 +119,10 @@ bool OrderBook::modify(OrderId id, Price new_price, Qty new_qty) {
 
   // Case 2: lose priority = remove, then re-enter as a fresh limit order with
   // the same id. It goes through matching, because the new price may cross.
-  const Side side = loc.side;
+  const Incoming again{id, loc.side, new_price, new_qty, order.owner, order.visible};
   remove(id, loc);
-
-  Qty remaining = new_qty;
-  if (side == Side::Buy) {
-    match(asks_, id, side, new_price, remaining);
-  } else {
-    match(bids_, id, side, new_price, remaining);
-  }
-  if (remaining > 0) {
-    rest(id, side, new_price, remaining);
-  }
-
-  publish_top_of_book_if_changed();
+  execute(again);
+  finish_request();
   return true;
 }
 
@@ -149,20 +130,38 @@ bool OrderBook::modify(OrderId id, Price new_price, Qty new_qty) {
 // Matching core
 // ===========================================================================
 
+void OrderBook::execute(Incoming order) {
+  // A buy matches asks; a sell matches bids.
+  if (order.side == Side::Buy) {
+    match(asks_, order);
+  } else {
+    match(bids_, order);
+  }
+  if (order.remaining == 0) return;
+
+  if (order.limit.has_value()) {
+    rest(order);
+  } else {
+    // A market order never rests. If the other side ran out, the rest is
+    // cancelled. (Real exchanges often add price-band protection here so a
+    // large market order cannot sweep to absurd prices.)
+    listener_.on_cancelled(order.id, order.remaining);
+  }
+}
+
 template <class OppositeMap>
-void OrderBook::match(OppositeMap& opposite, OrderId taker_id, Side taker_side,
-                      std::optional<Price> limit, Qty& remaining) {
+void OrderBook::match(OppositeMap& opposite, Incoming& taker) {
   // Walk the opposite side from its best price outward.
-  while (remaining > 0 && !opposite.empty()) {
+  while (taker.remaining > 0 && !opposite.empty()) {
     auto level_it = opposite.begin();          // best price on the other side
     const Price level_price = level_it->first;
 
     // Stop as soon as the best opposite price is worse than our limit.
     // Buyer: willing to pay up to `limit`, so it trades with asks <= limit.
     // Seller: willing to sell down to `limit`, so it trades with bids >= limit.
-    if (limit.has_value()) {
-      const bool crosses = (taker_side == Side::Buy) ? (level_price <= *limit)
-                                                     : (level_price >= *limit);
+    if (taker.limit.has_value()) {
+      const bool crosses = (taker.side == Side::Buy) ? (level_price <= *taker.limit)
+                                                     : (level_price >= *taker.limit);
       if (!crosses) {
         break;
       }
@@ -170,17 +169,26 @@ void OrderBook::match(OppositeMap& opposite, OrderId taker_id, Side taker_side,
 
     // Fill against the orders at this price, oldest first (time priority).
     Level& level = level_it->second;
-    while (remaining > 0 && !level.orders.empty()) {
+    while (taker.remaining > 0 && !level.orders.empty()) {
       Order& maker = level.orders.front();
-      const Qty fill = std::min(remaining, maker.qty);
+      if (stp_ != StpPolicy::Off && taker.owner != kNoOwner && taker.owner == maker.owner) {
+        prevent_self_trade(level, taker, level_price);
+        continue;
+      }
 
-      remaining       -= fill;
+      const Qty fill = std::min(taker.remaining, maker.qty);
+      taker.remaining -= fill;
       maker.qty       -= fill;
       level.total_qty -= fill;
 
-      listener_.on_trade(Trade{taker_id, maker.id, taker_side, level_price, fill});
+      listener_.on_trade(Trade{taker.id, maker.id, taker.side, level_price, fill});
+      last_trade_ = level_price;
+      trade_low_  = std::min(trade_low_.value_or(level_price), level_price);
+      trade_high_ = std::max(trade_high_.value_or(level_price), level_price);
 
-      if (maker.qty == 0) {
+      if (maker.qty == 0 && maker.hidden > 0) {
+        refresh_iceberg(level);
+      } else if (maker.qty == 0) {
         // Maker fully filled: forget it. Erase from the index BEFORE
         // pop_front, because pop_front destroys `maker`.
         index_.erase(maker.id);
@@ -197,26 +205,121 @@ void OrderBook::match(OppositeMap& opposite, OrderId taker_id, Side taker_side,
   }
 }
 
+void OrderBook::prevent_self_trade(Level& level, Incoming& taker, Price price) {
+  const Order maker = level.orders.front();  // copy: it may be removed below
+  listener_.on_self_trade_prevented(taker.id, maker.id, price);
+
+  if (stp_ == StpPolicy::CancelOldest || stp_ == StpPolicy::CancelBoth) {
+    level.total_qty -= maker.qty;
+    index_.erase(maker.id);
+    level.orders.pop_front();
+    listener_.on_cancelled(maker.id, maker.qty + maker.hidden);
+  }
+  if (stp_ == StpPolicy::CancelNewest || stp_ == StpPolicy::CancelBoth) {
+    listener_.on_cancelled(taker.id, taker.remaining);
+    taker.remaining = 0;  // ends the matching loop, and nothing rests
+  }
+}
+
+void OrderBook::refresh_iceberg(Level& level) {
+  Order& order = level.orders.front();
+  order.qty = std::min(order.visible, order.hidden);
+  order.hidden -= order.qty;
+  level.total_qty += order.qty;
+  listener_.on_iceberg_refreshed(order.id, order.side, order.price, order.qty, order.hidden);
+  // To the back of the queue. splice moves the list node itself, so the
+  // iterator stored in index_ stays valid.
+  level.orders.splice(level.orders.end(), level.orders, level.orders.begin());
+}
+
+// ===========================================================================
+// Stop orders
+// ===========================================================================
+
+bool OrderBook::accept_stop(const Stop& stop) {
+  const Incoming& order = stop.order;
+  if (is_live(order.id)) return reject(order.id, RejectReason::DuplicateOrderId);
+  listener_.on_stop_accepted(order.id, order.side, stop.stop_price, order.remaining);
+
+  const bool reached = last_trade_.has_value() && (order.side == Side::Buy ? *last_trade_ >= stop.stop_price
+                                                                           : *last_trade_ <= stop.stop_price);
+  if (reached) {
+    listener_.on_stop_triggered(order.id);
+    execute(order);
+    finish_request();
+    return true;
+  }
+
+  StopQueue& queue = (order.side == Side::Buy) ? buy_stops_[stop.stop_price] : sell_stops_[stop.stop_price];
+  queue.push_back(stop);
+  stop_index_.emplace(order.id, std::prev(queue.end()));
+  return true;
+}
+
+void OrderBook::erase_stop(OrderId id) {
+  const auto it = stop_index_.find(id)->second;
+  auto erase_from = [&](auto& stops) {
+    auto queue = stops.find(it->stop_price);
+    queue->second.erase(it);
+    if (queue->second.empty()) stops.erase(queue);
+  };
+  if (it->order.side == Side::Buy) {
+    erase_from(buy_stops_);
+  } else {
+    erase_from(sell_stops_);
+  }
+  stop_index_.erase(id);
+}
+
+void OrderBook::trigger_stops() {
+  // One stop at a time, because each can trade and so reach further stops.
+  // Buy stops go before sell stops; within a side, the price reached first and
+  // then the oldest. Every pass removes one stop, so the loop always ends.
+  while (trade_low_.has_value()) {
+    Incoming order;
+    if (!buy_stops_.empty() && buy_stops_.begin()->first <= *trade_high_) {
+      order = buy_stops_.begin()->second.front().order;
+    } else if (!sell_stops_.empty() && sell_stops_.begin()->first >= *trade_low_) {
+      order = sell_stops_.begin()->second.front().order;
+    } else {
+      break;
+    }
+    erase_stop(order.id);
+    listener_.on_stop_triggered(order.id);
+    execute(order);
+  }
+  trade_low_.reset();
+  trade_high_.reset();
+}
+
+void OrderBook::finish_request() {
+  trigger_stops();
+  publish_top_of_book_if_changed();
+}
+
 // ===========================================================================
 // Helpers
 // ===========================================================================
 
-void OrderBook::rest(OrderId id, Side side, Price price, Qty qty) {
+void OrderBook::rest(const Incoming& in) {
+  const Price price = *in.limit;
+  const Qty   shown = (in.visible > 0) ? std::min(in.visible, in.remaining) : in.remaining;
   // Generic lambda: works for both BidMap and AskMap.
   auto append = [&](auto& side_map) {
     // try_emplace creates an empty Level if this price is new.
     Level& level = side_map.try_emplace(price).first->second;
-    level.orders.push_back(Order{id, side, price, qty});  // back of the queue
-    level.total_qty += qty;
-    index_.emplace(id, Locator{side, price, std::prev(level.orders.end())});
+    level.orders.push_back(  // back of the queue
+        Order{in.id, in.side, price, shown, in.owner, in.remaining - shown, in.visible});
+    level.total_qty += shown;
+    index_.emplace(in.id, Locator{in.side, price, std::prev(level.orders.end())});
   };
 
-  if (side == Side::Buy) {
+  if (in.side == Side::Buy) {
     append(bids_);
   } else {
     append(asks_);
   }
-  listener_.on_order_rested(id, side, price, qty);
+  listener_.on_order_rested(in.id, in.side, price, shown);
 }
 
 void OrderBook::remove(OrderId id, const Locator& loc) {

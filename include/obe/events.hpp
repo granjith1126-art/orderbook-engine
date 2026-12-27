@@ -42,7 +42,8 @@ class EventListener {
  public:
   virtual ~EventListener() = default;
 
-  // A limit order (or the unfilled part of one) was added to the book.
+  // A limit order (or the unfilled part of one) was added to the book. For an
+  // iceberg order, `qty` is only the visible part.
   virtual void on_order_rested(OrderId /*id*/, Side /*side*/, Price /*price*/, Qty /*qty*/) {}
   // A live order's price/quantity was changed by modify(). Sent before any
   // trades the modify causes. If the order lost priority and still has
@@ -51,8 +52,22 @@ class EventListener {
   // Two orders traded.
   virtual void on_trade(const Trade& /*trade*/) {}
   // An order left the book without trading: explicit cancel, or the unfilled
-  // remainder of a market order that found no more liquidity.
+  // remainder of a market order that found no more liquidity, or self-trade
+  // prevention. For an iceberg order the quantity includes the hidden part.
   virtual void on_cancelled(OrderId /*id*/, Qty /*remaining_qty*/) {}
+  // An incoming order met a resting order of the same owner and did not trade
+  // with it. on_cancelled follows for each order the policy removes.
+  virtual void on_self_trade_prevented(OrderId /*taker_id*/, OrderId /*maker_id*/, Price /*price*/) {}
+  // The visible part of an iceberg order was used up and the next part became
+  // visible, at the back of the queue. `hidden_qty` is what is still hidden:
+  // report it to the owner only, never in public market data.
+  virtual void on_iceberg_refreshed(OrderId /*id*/, Side /*side*/, Price /*price*/, Qty /*visible_qty*/,
+                                    Qty /*hidden_qty*/) {}
+  // A stop order was accepted and waits, outside the book, for its trigger price.
+  virtual void on_stop_accepted(OrderId /*id*/, Side /*side*/, Price /*stop_price*/, Qty /*qty*/) {}
+  // A stop order triggered. From here it is a normal market or limit order, so
+  // its trades, rest or cancel events follow.
+  virtual void on_stop_triggered(OrderId /*id*/) {}
   // A request was refused and nothing in the book changed.
   virtual void on_rejected(OrderId /*id*/, RejectReason /*reason*/) {}
   // Best bid or best ask (price or quantity) changed. Sent at most once per

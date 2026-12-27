@@ -74,6 +74,14 @@ void encode(const Message& m, std::vector<std::uint8_t>& out) {
           w.put(msg.ask_qty);
         } else if constexpr (std::is_same_v<T, TradePrint>) {
           w.type(MsgType::TradePrint); w.side(msg.aggressor); w.put(msg.price); w.put(msg.qty);
+        } else if constexpr (std::is_same_v<T, NewIceberg>) {
+          w.type(MsgType::NewIceberg); w.side(msg.side); w.put(msg.id); w.put(msg.price); w.put(msg.qty);
+          w.put(msg.visible);
+        } else if constexpr (std::is_same_v<T, NewStop>) {
+          w.type(MsgType::NewStop); w.side(msg.side); w.put(msg.id); w.put(msg.stop_price);
+          w.put(msg.limit_price); w.put(msg.qty);
+        } else if constexpr (std::is_same_v<T, StopTriggered>) {
+          w.type(MsgType::StopTriggered); w.put(msg.id);
         }
       },
       m);
@@ -110,6 +118,23 @@ DecodeResult decode(std::span<const std::uint8_t> bytes) {
       const auto price = r.get<Price>();
       return ok(ModifyReq{id, price, r.get<Qty>()});
     }
+    case MsgType::NewIceberg: {
+      const auto side = r.side();
+      if (!side) return invalid;
+      const auto id = r.get<OrderId>();
+      const auto price = r.get<Price>();
+      const auto qty = r.get<Qty>();
+      return ok(NewIceberg{*side, id, price, qty, r.get<Qty>()});
+    }
+    case MsgType::NewStop: {
+      const auto side = r.side();
+      if (!side) return invalid;
+      const auto id = r.get<OrderId>();
+      const auto stop = r.get<Price>();
+      const auto limit = r.get<Price>();
+      return ok(NewStop{*side, id, stop, limit, r.get<Qty>()});
+    }
+    case MsgType::StopTriggered: return ok(StopTriggered{r.get<OrderId>()});
     case MsgType::Accepted: return ok(Accepted{r.get<OrderId>()});
     case MsgType::Rejected: {
       const auto reason = static_cast<RejectReason>(r.get<std::uint8_t>());

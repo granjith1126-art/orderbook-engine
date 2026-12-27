@@ -44,10 +44,10 @@ void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 namespace obe {
 namespace {
 
-template <class Book>
-long allocations_while_processing(const std::vector<sim::Command>& cmds) {
+template <class Book, class... Options>
+long allocations_while_processing(const std::vector<sim::Command>& cmds, Options... options) {
   NullListener listener;
-  Book book{listener};
+  Book book{listener, options...};
   const long before = g_allocations.load();
   for (const auto& c : cmds) sim::apply(book, c);
   return g_allocations.load() - before;
@@ -61,6 +61,11 @@ TEST(NoAllocation, V3NeverAllocatesWhileMatching) {
 TEST(NoAllocation, V4NeverAllocatesWhileMatching) {
   const auto cmds = sim::OrderGenerator({.seed = 12}).generate(300'000);
   EXPECT_EQ(allocations_while_processing<v4::BasicOrderBook<NullListener>>(cmds), 0);
+}
+
+TEST(NoAllocation, V4NeverAllocatesForIcebergAndStopOrdersEither) {
+  const auto cmds = sim::OrderGenerator({.seed = 13, .owners = 5, .p_iceberg = 0.2, .p_stop = 0.1}).generate(300'000);
+  EXPECT_EQ(allocations_while_processing<v4::BasicOrderBook<NullListener>>(cmds, StpPolicy::CancelOldest), 0);
 }
 
 TEST(NoAllocation, V1AllocatesForComparison) {

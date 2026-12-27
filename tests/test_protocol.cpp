@@ -33,6 +33,9 @@ TEST(Protocol, EveryMessageTypeRoundTrips) {
   roundtrip(Cancelled{11, 12});
   roundtrip(TopOfBookMsg{100, 1, 105, 2});
   roundtrip(TradePrint{Side::Sell, 101, 3});
+  roundtrip(NewIceberg{Side::Buy, 1, 100, 500, 50});
+  roundtrip(NewStop{Side::Sell, 2, 99, 98, 10});
+  roundtrip(StopTriggered{2});
 }
 
 TEST(Protocol, FieldsAreDecodedCorrectly) {

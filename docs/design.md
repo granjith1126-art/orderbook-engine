@@ -65,11 +65,12 @@ index_ std::unordered_map<OrderId, Locator{side, price, list iterator}>
   parameter.
 * Not thread-safe by design: a matching engine normally runs one instrument
   on one pinned thread, which is faster than locking.
-* No self-trade prevention, no price bands, no iceberg/stop orders yet.
+* No price bands. (Self-trade prevention, iceberg and stop orders came later: see
+  section 12.)
 
 ## 5. How correctness is checked
 
-* 27 rule-by-rule unit tests (price priority, time priority, partial fills,
+* Rule-by-rule unit tests (price priority, time priority, partial fills,
   multi-level sweeps, market remainder, cancel/modify cases, validation,
   top-of-book events).
 * A randomised test replays 200,000 generated requests and after every one
@@ -203,3 +204,76 @@ Because the book has no clock, threads or randomness, the same input always
 gives the same output. The tests check that v1 and v4 produce byte-identical
 feeds. Real exchanges rely on this property for recovery: replaying the
 request log rebuilds the exact state.
+
+## 12. Self-trade prevention, iceberg and stop orders
+
+These are in v1 (the readable reference) and v4 (the fast one), described by the
+concept `AdvancedOrderBook`. The exact rules are at the top of
+`include/obe/v1/order_book.hpp`. Exchanges differ in the details, so these are
+the choices made here:
+
+**Self-trade prevention.** Each order can carry an owner. When an incoming order
+meets a resting one of the same owner, they do not trade; the book's `StpPolicy`
+decides which is cancelled: the newest, the oldest, or both. Trades made before
+that point stand. Orders without an owner trade with anyone.
+
+**Iceberg orders.** Only the visible part counts in the price level's total and in
+market data. When it is used up, the next part goes to the back of the queue:
+hidden size does not keep time priority. An arriving iceberg trades with its full
+quantity first. Reducing one takes from the hidden part first.
+
+**Stop orders.** A stop waits outside the book. A buy stop triggers when a trade
+happens at or above its stop price, a sell stop at or below.
+
+* *Every* trade of the request counts, not only the last. A buy that sweeps from
+  100 to 102 triggers a sell stop at 100.
+* A triggered stop can trade and so trigger more stops. That chain runs inside the
+  same request, one stop at a time: buy stops first, then the price reached
+  first, then the oldest. Each step removes one stop, so it always ends.
+* A stop whose price the last trade has already reached triggers on arrival.
+* A waiting stop can be cancelled but not modified.
+
+### Keeping v4 fast
+
+Most orders use none of this, so the aim was to make plain orders pay almost nothing:
+
+* **No bigger orders.** Owner (2 bytes) and kind (1 byte) use bytes that were
+  padding. `Order` is still 32 bytes, two per cache line.
+* **Hot and cold data apart.** Hidden quantity and stop limit price are in a second
+  array, indexed by the same slot, that plain orders never touch.
+* **One check.** Cancel and modify test `kind != Plain` once and leave the rest to
+  a separate function. While no stop is waiting, the stop logic is one comparison
+  per request and one per trade.
+* **Rare code out of line.** Functions marked `OBE_COLD` are not inlined, so they
+  do not take registers from the matching loop. Resting an iceberg is a separate
+  template instantiation, so the plain version has no trace of it.
+* **Still no allocation.** Waiting stops use slots of the same order pool, with
+  their own price arrays and bitmaps.
+
+### What it costs
+
+The first attempts, before the single check and the separate iceberg code, were 4
+to 12% slower than v4 before the change, depending on the run. The final one, on the README's workload
+of plain orders:
+
+| v4, median of 72 runs each | before | after |
+|---|---|---|
+| throughput | 31.8 M req/s | 31.3 M req/s (-1.6%) |
+| p50 | 57.5 ns | 58.5 ns |
+| p99 | 306 ns | 299 ns |
+
+The two programs took turns on the same core, because the shared machine was
+slower and noisier that day than when the README's table was measured. Only the
+comparison means something here, not the absolute numbers.
+
+v1, written for readability, lost more: 8% of its throughput in the same kind of
+comparison.
+
+### How it is tested
+
+* Rule-by-rule tests on both versions (`tests/test_advanced_orders.cpp`).
+* The differential test compares v4 with v1, event by event, on 300,000 random
+  requests for each of the four policies.
+* An accounting test follows each order's open quantity from the events alone. At
+  the end it must equal what the book holds, hidden parts included, and no owner
+  may have traded with itself.

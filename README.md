@@ -15,7 +15,9 @@ four are tested to produce exactly the same output.
 * **Every version checked against v1**, event by event, on random order streams.
 * **TCP gateway** with a binary protocol, private execution reports and a public
   market-data feed.
-* **150 tests** on Linux (GCC, Clang) and Windows (MSVC), and again under
+* **Exchange order types:** self-trade prevention, iceberg and stop orders, added
+  for about 2% of v4's speed ([how](docs/design.md#12-self-trade-prevention-iceberg-and-stop-orders)).
+* **206 tests** on Linux (GCC, Clang) and Windows (MSVC), and again under
   AddressSanitizer and UndefinedBehaviorSanitizer.
 
 ## Architecture
@@ -57,6 +59,9 @@ engine creates a trade. This project implements that core:
 | Feature | Details |
 |---|---|
 | Order types | Limit (rests if not filled) and market (never rests; unfilled remainder cancelled) |
+| Iceberg orders | Show only part of their quantity; each new part joins the back of the queue |
+| Stop orders | Wait until their stop price trades, then become a market or limit order; one can trigger the next |
+| Self-trade prevention | Orders of the same owner never trade: cancel the newest, the oldest, or both |
 | Priority | **Price-time**: better price first, then earlier arrival (FIFO) |
 | Trade price | Always the resting (maker) order's price |
 | Partial fills | Both incoming and resting orders can fill partially |
@@ -118,6 +123,11 @@ MARKET,2,SELL,0,10                 2,TRADE,SELL,100,10,,,,
 Run it with `obe_replay --in orders.csv --market-data feed.csv`. The same orders
 always give the same feed, byte for byte, with `--book v1` or `--book v4`.
 
+Iceberg and stop orders and owners use two more columns, described in
+[`sim/order_csv.hpp`](include/obe/sim/order_csv.hpp). `--advanced 1` generates a
+stream that has them, and `--stp off|newest|oldest|both` sets self-trade
+prevention. `obe_server` takes `--stp` too, and treats each connection as one owner.
+
 ## Benchmark
 
 ![Throughput and latency of v1 to v4](docs/latency.svg)
@@ -126,6 +136,9 @@ Each run is 1,000,000 requests after 200,000 warm-up requests: 45% limit, 5%
 market, 40% cancel, 10% modify, with about 2,300 orders resting in the book.
 Median of 15 runs, pinned to one core of a shared cloud VM (Intel Xeon 2.1 GHz,
 2 MB L2 per core, GCC 13, `-O3`). Latencies include about 24 ns for reading the clock.
+Both tables were measured before self-trade prevention, iceberg and stop orders
+were added. Run side by side on this workload, v4 with them has 1.6% lower median
+throughput and a 1 ns higher median latency, and v1 is 8% slower ([details](docs/design.md#what-it-costs)).
 
 | version | throughput | p50 | p90 | p99 | p99.9 |
 |---|---|---|---|---|---|
@@ -209,8 +222,9 @@ docs/windows-performance.md  a performance investigation, from symptom to fix
 * The benchmark uses synthetic orders, not recorded market data.
 * The gateway's sends are blocking, so a client that stops reading can stall it.
   Non-blocking sockets with a bounded queue per client would fix that.
-* Not implemented: self-trade prevention, iceberg and stop orders, recovery from
-  a saved request log.
+* Self-trade prevention, iceberg and stop orders are in v1 and v4 only. v2 and v3
+  are kept as steps in the performance story.
+* Not implemented: price bands, and recovery from a saved request log.
 
 [docs/design.md](docs/design.md) walks through the design and the reasoning
 behind each choice.

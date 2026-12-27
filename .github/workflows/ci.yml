@@ -36,6 +36,11 @@ jobs:
           "$bin/obe_replay" --save-orders orders.csv --market-data v4.csv
           "$bin/obe_replay" --in orders.csv --market-data v1.csv --book v1
           cmp v1.csv v4.csv
+          for stp in off newest oldest both; do
+            "$bin/obe_replay" --advanced 1 --stp $stp --market-data v4.csv --save-orders orders.csv
+            "$bin/obe_replay" --in orders.csv --stp $stp --market-data v1.csv --book v1
+            cmp v1.csv v4.csv
+          done
           "$bin/obe_server" --port 9100 &
           server=$!
           sleep 2

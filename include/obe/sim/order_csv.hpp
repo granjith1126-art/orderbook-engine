@@ -8,6 +8,14 @@
 //   CANCEL,1,BUY,0,0
 //   MODIFY,3,SELL,100010,25
 //
+// Two more columns are written when an order needs them, and may be left out:
+//
+//   type,id,side,price,qty,extra,owner
+//   LIMIT,4,BUY,99985,40,0,7               owner 7, for self-trade prevention
+//   ICEBERG,5,BUY,99985,500,50,7           extra = visible quantity
+//   STOP,6,SELL,0,40,99900,7               extra = stop price
+//   STOP_LIMIT,7,SELL,99890,40,99900,7     extra = stop price, price = limit
+//
 // A saved stream can be replayed later through any version of the book, or
 // written by hand to try a scenario. The server uses the binary protocol
 // instead: text is for people, not for speed.

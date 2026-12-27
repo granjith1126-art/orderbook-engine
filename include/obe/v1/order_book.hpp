@@ -13,6 +13,17 @@
 //   * A market order trades at any price until filled or until the other
 //     side is empty; any unfilled remainder is cancelled (it never rests).
 //
+// Three rules on top of that:
+//   * Self-trade prevention: an order never trades with a resting order of the
+//     same owner. The policy (see StpPolicy) says which of the two is cancelled.
+//   * Iceberg order: a limit order that shows only part of its quantity. When
+//     the visible part is used up, the next part appears at the BACK of the
+//     queue: hiding size costs time priority.
+//   * Stop order: waits outside the book until a trade happens at its stop
+//     price or beyond (buy: at or above, sell: at or below). Then it enters as a
+//     market order, or as a limit order if it has a limit price. Its trades can
+//     trigger further stops, all within the same request.
+//
 // Data structures:
 //
 //   bids_: std::map<Price, Level, std::greater<>>   highest price first
@@ -26,6 +37,9 @@
 //   index_: std::unordered_map<OrderId, Locator>
 //          finds any live order in O(1) for cancel/modify, by remembering
 //          its side, its price and its iterator inside the level's list.
+//
+//   buy_stops_, sell_stops_: std::map<Price, std::list<Stop>>
+//          waiting stop orders, the next one to trigger first.
 //
 // Complexity (n = number of price levels, typically small):
 //   add (rests):  O(log n)   map lookup/insert
@@ -55,7 +69,7 @@ struct LevelInfo {
 
 class OrderBook {
  public:
-  explicit OrderBook(EventListener& listener);
+  explicit OrderBook(EventListener& listener, StpPolicy stp = StpPolicy::Off);
 
   // The book holds iterators into itself, so copying it would be a bug.
   OrderBook(const OrderBook&) = delete;
@@ -64,12 +78,23 @@ class OrderBook {
   // ---- Requests (all return true if accepted, false if rejected) --------
 
   // Buy/sell up to `qty` at `price` or better; the remainder rests.
-  bool add_limit(OrderId id, Side side, Price price, Qty qty);
+  bool add_limit(OrderId id, Side side, Price price, Qty qty, OwnerId owner = kNoOwner);
 
   // Buy/sell `qty` at any price; the remainder is cancelled.
-  bool add_market(OrderId id, Side side, Qty qty);
+  bool add_market(OrderId id, Side side, Qty qty, OwnerId owner = kNoOwner);
 
-  // Remove a live order from the book.
+  // A limit order for `qty` that shows at most `visible` at a time. It trades
+  // with its full quantity on arrival; only the resting part is hidden.
+  bool add_iceberg(OrderId id, Side side, Price price, Qty qty, Qty visible, OwnerId owner = kNoOwner);
+
+  // Wait for a trade at `stop_price` or beyond, then act as a market order / as
+  // a limit order at `limit_price`. If the last trade is already there, it
+  // triggers immediately.
+  bool add_stop(OrderId id, Side side, Price stop_price, Qty qty, OwnerId owner = kNoOwner);
+  bool add_stop_limit(OrderId id, Side side, Price stop_price, Price limit_price, Qty qty,
+                      OwnerId owner = kNoOwner);
+
+  // Remove a live order from the book, or a stop order that is still waiting.
   bool cancel(OrderId id);
 
   // Change a live order's price and/or remaining quantity.
@@ -78,6 +103,8 @@ class OrderBook {
   //    treated as a cancel followed by a new limit order with the same id,
   //    so it can trade immediately if the new price crosses the spread.
   // This mirrors real exchange rules: you cannot jump the queue by growing an order.
+  // For an iceberg order the quantity is the total, and a reduction takes from
+  // the hidden part first. A waiting stop order cannot be modified.
   bool modify(OrderId id, Price new_price, Qty new_qty);
 
   // ---- Queries ----------------------------------------------------------
@@ -86,10 +113,11 @@ class OrderBook {
   std::optional<Price> best_ask() const;
   TopOfBook            top_of_book() const;
 
-  // Total resting quantity at one price on one side (0 if none).
+  // Total visible quantity at one price on one side (0 if none).
   Qty volume_at(Side side, Price price) const;
 
-  std::size_t order_count() const { return index_.size(); }
+  std::size_t order_count() const { return index_.size(); }      // resting orders
+  std::size_t stop_count() const { return stop_index_.size(); }  // waiting stop orders
   std::size_t level_count(Side side) const {
     return side == Side::Buy ? bids_.size() : asks_.size();
   }
@@ -98,17 +126,35 @@ class OrderBook {
   std::vector<LevelInfo> depth(Side side, std::size_t max_levels) const;
 
  private:
-  // A resting order. `qty` is the quantity still open (not yet filled).
+  // A resting order. `qty` is the open (not yet filled) quantity others can see.
   struct Order {
     OrderId id;
     Side    side;
     Price   price;
     Qty     qty;
+    OwnerId owner;
+    Qty     hidden;   // iceberg: open quantity not shown yet. 0 for normal orders.
+    Qty     visible;  // iceberg: how much to show at a time. 0 for normal orders.
+  };
+
+  // An order on its way in: new, modified, or a stop that just triggered.
+  struct Incoming {
+    OrderId              id;
+    Side                 side;
+    std::optional<Price> limit;  // empty for a market order
+    Qty                  remaining;
+    OwnerId              owner;
+    Qty                  visible = 0;  // iceberg only
+  };
+
+  struct Stop {
+    Price    stop_price;
+    Incoming order;  // what it becomes when it triggers
   };
 
   struct Level {
     std::list<Order> orders;        // FIFO queue, front = oldest = first to fill
-    Qty              total_qty = 0; // sum of orders[i].qty, kept up to date
+    Qty              total_qty = 0; // sum of orders[i].qty (visible), kept up to date
   };
 
   // Two map types that differ only in sort order (see top of file).
@@ -122,14 +168,39 @@ class OrderBook {
     std::list<Order>::iterator it;
   };
 
-  // Trade `remaining` against the opposite side. `limit` is empty for market
-  // orders. Template so the same code serves both BidMap and AskMap.
+  // Waiting stops, next to trigger first: a rising price reaches the LOWEST buy
+  // stop first, a falling price the HIGHEST sell stop.
+  using StopQueue    = std::list<Stop>;
+  using BuyStopMap   = std::map<Price, StopQueue, std::less<>>;
+  using SellStopMap  = std::map<Price, StopQueue, std::greater<>>;
+
+  bool reject(OrderId id, RejectReason reason);
+  bool is_live(OrderId id) const { return index_.contains(id) || stop_index_.contains(id); }
+
+  // Match an order, then rest what is left (limit) or cancel it (market).
+  void execute(Incoming order);
+
+  // Trade `taker` against the opposite side, reducing taker.remaining.
+  // Template so the same code serves both BidMap and AskMap.
   template <class OppositeMap>
-  void match(OppositeMap& opposite, OrderId taker_id, Side taker_side,
-             std::optional<Price> limit, Qty& remaining);
+  void match(OppositeMap& opposite, Incoming& taker);
+
+  // `taker` met `level`'s first order and both have the same owner.
+  void prevent_self_trade(Level& level, Incoming& taker, Price price);
+
+  // The first order of `level` is an iceberg whose visible part is used up.
+  void refresh_iceberg(Level& level);
 
   // Put a (possibly partially filled) limit order into its side of the book.
-  void rest(OrderId id, Side side, Price price, Qty qty);
+  void rest(const Incoming& order);
+
+  bool accept_stop(const Stop& stop);
+  void erase_stop(OrderId id);
+  // Turn every stop reached by this request's trades into a live order.
+  void trigger_stops();
+
+  // The end of every request that can trade.
+  void finish_request();
 
   // Take a live order out of the book (shared by cancel and modify).
   void remove(OrderId id, const Locator& loc);
@@ -138,9 +209,17 @@ class OrderBook {
   void publish_top_of_book_if_changed();
 
   EventListener& listener_;
+  StpPolicy      stp_;
   BidMap         bids_;
   AskMap         asks_;
   std::unordered_map<OrderId, Locator> index_;
+
+  BuyStopMap  buy_stops_;
+  SellStopMap sell_stops_;
+  std::unordered_map<OrderId, StopQueue::iterator> stop_index_;
+  std::optional<Price> last_trade_;           // price of the latest trade ever
+  std::optional<Price> trade_low_, trade_high_;  // price range traded by the current request
+
   TopOfBook      last_tob_{};  // last top-of-book we told the listener about
 };
 

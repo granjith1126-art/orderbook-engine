@@ -2,20 +2,36 @@
 //
 // Keeping track of which orders are still live:
 //   The book reports when an order rests (on_order_rested), trades
-//   (on_trade), is modified (on_modified) or is cancelled (on_cancelled).
-//   It does not send a separate "order finished" event when a resting order
-//   is completely filled, so the gateway keeps each live order's remaining
-//   quantity itself and forgets the order when that reaches zero.
+//   (on_trade), is modified (on_modified) or is cancelled (on_cancelled). A
+//   stop order is live from on_stop_accepted on.
+//   It does not send a separate "order finished" event when an order is
+//   completely filled, so the gateway keeps each order's open quantity itself
+//   and forgets the order when that reaches zero.
 #include "obe/net/gateway.hpp"
 
+#include <limits>
 #include <type_traits>
 #include <variant>
 
 namespace obe::net {
 
-Gateway::Gateway() : book_(*this) {}
+Gateway::Gateway(StpPolicy stp) : book_(*this, stp) {}
 
-void Gateway::on_connect(ClientId client) { sessions_[client]; }
+void Gateway::on_connect(ClientId client) { session(client); }
+
+Gateway::Session& Gateway::session(ClientId client) {
+  const auto [it, is_new] = sessions_.try_emplace(client);
+  if (is_new) {
+    if (!free_owners_.empty()) {
+      it->second.owner = free_owners_.back();
+      free_owners_.pop_back();
+    } else if (last_owner_ < std::numeric_limits<OwnerId>::max()) {
+      it->second.owner = ++last_owner_;
+    }
+    // else: 65,535 clients at once. select() gives up long before that.
+  }
+  return it->second;
+}
 
 void Gateway::on_disconnect(ClientId client) {
   auto it = sessions_.find(client);
@@ -25,11 +41,12 @@ void Gateway::on_disconnect(ClientId client) {
   for (const auto& [client_order_id, internal] : it->second.live) to_cancel.push_back(internal);
   current_client_ = client;
   for (OrderId internal : to_cancel) book_.cancel(internal);
+  if (it->second.owner != kNoOwner) free_owners_.push_back(it->second.owner);
   sessions_.erase(client);  // also drops any unsent output for it
 }
 
 bool Gateway::on_bytes(ClientId client, std::span<const std::uint8_t> data) {
-  Session& s = sessions_[client];
+  Session& s = session(client);
   s.in.insert(s.in.end(), data.begin(), data.end());
 
   std::size_t pos = 0;
@@ -54,33 +71,42 @@ std::vector<std::uint8_t> Gateway::take_output(ClientId client) {
 }
 
 void Gateway::handle(ClientId client, const Message& m) {
-  Session& s = sessions_[client];
+  Session& s = session(client);
   current_client_ = client;
 
   std::visit(
       [&](const auto& msg) {
         using T = std::decay_t<decltype(msg)>;
 
-        if constexpr (std::is_same_v<T, NewLimit> || std::is_same_v<T, NewMarket> || std::is_same_v<T, ModifyReq>) {
+        constexpr bool kIsNewOrder = std::is_same_v<T, NewLimit> || std::is_same_v<T, NewMarket> ||
+                                     std::is_same_v<T, NewIceberg> || std::is_same_v<T, NewStop>;
+
+        if constexpr (kIsNewOrder || std::is_same_v<T, ModifyReq>) {
           if (msg.qty > kMaxOrderQty) {
             send(client, Rejected{RejectReason::InvalidQuantity, msg.id});
             return;
           }
         }
 
-        if constexpr (std::is_same_v<T, NewLimit> || std::is_same_v<T, NewMarket>) {
+        if constexpr (kIsNewOrder) {
           current_client_order_id_ = msg.id;
           if (s.live.contains(msg.id)) {  // this client already has a live order with this id
             send(client, Rejected{RejectReason::DuplicateOrderId, msg.id});
             return;
           }
           const OrderId internal = next_internal_id_++;
-          owners_[internal] = Owner{client, msg.id};
+          owners_[internal] = Owner{client, msg.id, msg.qty};
           bool accepted;
           if constexpr (std::is_same_v<T, NewLimit>) {
-            accepted = book_.add_limit(internal, msg.side, msg.price, msg.qty);
+            accepted = book_.add_limit(internal, msg.side, msg.price, msg.qty, s.owner);
+          } else if constexpr (std::is_same_v<T, NewMarket>) {
+            accepted = book_.add_market(internal, msg.side, msg.qty, s.owner);
+          } else if constexpr (std::is_same_v<T, NewIceberg>) {
+            accepted = book_.add_iceberg(internal, msg.side, msg.price, msg.qty, msg.visible, s.owner);
+          } else if (msg.limit_price == 0) {
+            accepted = book_.add_stop(internal, msg.side, msg.stop_price, msg.qty, s.owner);
           } else {
-            accepted = book_.add_market(internal, msg.side, msg.qty);
+            accepted = book_.add_stop_limit(internal, msg.side, msg.stop_price, msg.limit_price, msg.qty, s.owner);
           }
           if (accepted) send(client, Accepted{msg.id});
           // Rejected, fully filled, or a market order: it is not resting.
@@ -115,19 +141,29 @@ void Gateway::handle(ClientId client, const Message& m) {
 
 void Gateway::on_order_rested(OrderId id, Side, Price price, Qty qty) {
   Owner& o = owners_.at(id);
-  o.live = true;
   o.price = price;
-  o.remaining = qty;
-  sessions_[o.client].live[o.client_order_id] = id;
+  mark_live(id, o);
   send(o.client, Rested{o.client_order_id, price, qty});
+}
+
+void Gateway::on_iceberg_refreshed(OrderId id, Side, Price price, Qty visible, Qty) {
+  // For the client: its order rests again, showing `visible`.
+  const Owner& o = owners_.at(id);
+  send(o.client, Rested{o.client_order_id, price, visible});
+}
+
+void Gateway::on_stop_accepted(OrderId id, Side, Price, Qty) { mark_live(id, owners_.at(id)); }
+
+void Gateway::on_stop_triggered(OrderId id) {
+  const Owner& o = owners_.at(id);
+  send(o.client, StopTriggered{o.client_order_id});
 }
 
 void Gateway::on_modified(OrderId id, Price new_price, Qty new_qty) {
   Owner& o = owners_.at(id);
   const bool keeps_priority = (new_price == o.price && new_qty <= o.remaining);
-  if (keeps_priority) {
-    o.remaining = new_qty;  // reduced in place, still live
-  } else {
+  o.remaining = new_qty;
+  if (!keeps_priority) {
     // The book removes it and re-enters it; on_order_rested will mark it
     // live again if any quantity rests.
     o.live = false;
@@ -137,7 +173,10 @@ void Gateway::on_modified(OrderId id, Price new_price, Qty new_qty) {
 void Gateway::on_trade(const Trade& t) {
   // Private fill reports to both sides...
   if (auto it = owners_.find(t.taker_id); it != owners_.end()) {
-    send(it->second.client, Fill{t.taker_side, false, it->second.client_order_id, t.price, t.qty});
+    Owner& taker = it->second;
+    send(taker.client, Fill{t.taker_side, false, taker.client_order_id, t.price, t.qty});
+    taker.remaining -= t.qty;
+    if (taker.remaining == 0) forget(t.taker_id);
   }
   if (auto it = owners_.find(t.maker_id); it != owners_.end()) {
     Owner& maker = it->second;
@@ -165,6 +204,11 @@ void Gateway::on_top_of_book(const TopOfBook& tob) {
 }
 
 // ---- Helpers ---------------------------------------------------------------
+
+void Gateway::mark_live(OrderId internal_id, Owner& o) {
+  o.live = true;
+  session(o.client).live[o.client_order_id] = internal_id;
+}
 
 void Gateway::forget(OrderId internal_id) {
   auto it = owners_.find(internal_id);

@@ -13,6 +13,8 @@ struct Rested    { OrderId id; Side side; Price price; Qty qty; };
 struct Modified  { OrderId id; Price price; Qty qty; };
 struct Cancelled { OrderId id; Qty remaining; };
 struct Rejected  { OrderId id; RejectReason reason; };
+struct Prevented { OrderId taker; OrderId maker; Price price; };
+struct Refreshed { OrderId id; Qty visible; Qty hidden; };
 
 class RecordingListener final : public EventListener {
  public:
@@ -24,6 +26,13 @@ class RecordingListener final : public EventListener {
   void on_cancelled(OrderId id, Qty remaining) override { cancelled.push_back({id, remaining}); }
   void on_rejected(OrderId id, RejectReason reason) override { rejected.push_back({id, reason}); }
   void on_top_of_book(const TopOfBook& tob) override { tobs.push_back(tob); }
+  void on_self_trade_prevented(OrderId taker, OrderId maker, Price price) override {
+    prevented.push_back({taker, maker, price});
+  }
+  void on_iceberg_refreshed(OrderId id, Side, Price, Qty visible, Qty hidden) override {
+    refreshed.push_back({id, visible, hidden});
+  }
+  void on_stop_triggered(OrderId id) override { triggered.push_back(id); }
 
   void clear() { *this = RecordingListener{}; }
 
@@ -33,6 +42,9 @@ class RecordingListener final : public EventListener {
   std::vector<Cancelled> cancelled;
   std::vector<Rejected>  rejected;
   std::vector<TopOfBook> tobs;
+  std::vector<Prevented> prevented;
+  std::vector<Refreshed> refreshed;
+  std::vector<OrderId>   triggered;
 };
 
 }  // namespace obe::test

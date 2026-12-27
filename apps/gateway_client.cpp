@@ -42,6 +42,8 @@ void print(const Message& m) {
                       x.is_maker ? "maker" : "taker");
         else if constexpr (std::is_same_v<T, Cancelled>)
           std::printf("  CANCELLED #%llu %lld left\n", (unsigned long long)x.id, (long long)x.qty);
+        else if constexpr (std::is_same_v<T, StopTriggered>)
+          std::printf("  TRIGGERED #%llu\n", (unsigned long long)x.id);
         else if constexpr (std::is_same_v<T, TopOfBookMsg>)
           std::printf("  MD TOP    bid %lld @ %lld | ask %lld @ %lld\n", (long long)x.bid_qty, (long long)x.bid_price,
                       (long long)x.ask_qty, (long long)x.ask_price);
@@ -53,10 +55,13 @@ void print(const Message& m) {
 
 Message to_message(const sim::Command& c) {
   switch (c.type) {
-    case sim::CommandType::AddLimit:  return NewLimit{c.side, c.id, c.price, c.qty};
-    case sim::CommandType::AddMarket: return NewMarket{c.side, c.id, c.qty};
-    case sim::CommandType::Cancel:    return CancelReq{c.id};
-    case sim::CommandType::Modify:    return ModifyReq{c.id, c.price, c.qty};
+    case sim::CommandType::AddLimit:     return NewLimit{c.side, c.id, c.price, c.qty};
+    case sim::CommandType::AddMarket:    return NewMarket{c.side, c.id, c.qty};
+    case sim::CommandType::Cancel:       return CancelReq{c.id};
+    case sim::CommandType::Modify:       return ModifyReq{c.id, c.price, c.qty};
+    case sim::CommandType::AddIceberg:   return NewIceberg{c.side, c.id, c.price, c.qty, c.extra};
+    case sim::CommandType::AddStop:
+    case sim::CommandType::AddStopLimit: return NewStop{c.side, c.id, c.extra, c.price, c.qty};
   }
   return CancelReq{c.id};
 }

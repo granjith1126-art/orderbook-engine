@@ -88,6 +88,7 @@ if(OBE_BUILD_TESTS)
   enable_testing()
   add_executable(obe_tests
     tests/test_order_book.cpp
+    tests/test_advanced_orders.cpp
     tests/test_order_generator.cpp
     tests/test_v2_specific.cpp
     tests/test_differential.cpp

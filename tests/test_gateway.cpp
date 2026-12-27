@@ -162,17 +162,22 @@ TEST(Gateway, GarbageDisconnects) {
 
 // Two clients replay random streams; after every request, the number of
 // orders the gateway thinks are live must equal what the book holds.
-TEST(Gateway, BookkeepingStaysInSyncOnRandomTraffic) {
-  Gateway gw;
+class GatewayRandom : public ::testing::TestWithParam<StpPolicy> {};
+TEST_P(GatewayRandom, BookkeepingStaysInSync) {
+  Gateway gw{GetParam()};
   gw.on_connect(1);
   gw.on_connect(2);
-  sim::OrderGenerator g1({.seed = 21}), g2({.seed = 22});
+  sim::OrderGenerator g1({.seed = 21, .p_iceberg = 0.2, .p_stop = 0.1});
+  sim::OrderGenerator g2({.seed = 22, .p_iceberg = 0.2, .p_stop = 0.1});
   auto to_msg = [](const sim::Command& c) -> Message {
     switch (c.type) {
-      case sim::CommandType::AddLimit:  return NewLimit{c.side, c.id, c.price, c.qty};
-      case sim::CommandType::AddMarket: return NewMarket{c.side, c.id, c.qty};
-      case sim::CommandType::Cancel:    return CancelReq{c.id};
-      case sim::CommandType::Modify:    return ModifyReq{c.id, c.price, c.qty};
+      case sim::CommandType::AddLimit:     return NewLimit{c.side, c.id, c.price, c.qty};
+      case sim::CommandType::AddMarket:    return NewMarket{c.side, c.id, c.qty};
+      case sim::CommandType::Cancel:       return CancelReq{c.id};
+      case sim::CommandType::Modify:       return ModifyReq{c.id, c.price, c.qty};
+      case sim::CommandType::AddIceberg:   return NewIceberg{c.side, c.id, c.price, c.qty, c.extra};
+      case sim::CommandType::AddStop:
+      case sim::CommandType::AddStopLimit: return NewStop{c.side, c.id, c.extra, c.price, c.qty};
     }
     return CancelReq{0};
   };
@@ -181,13 +186,65 @@ TEST(Gateway, BookkeepingStaysInSyncOnRandomTraffic) {
     send(gw, 1, to_msg(g1.next()));
     send(gw, 2, to_msg(g2.next()));
     for (ClientId c : {1u, 2u}) fills += only<Fill>(received(gw, c)).size();
-    ASSERT_EQ(gw.tracked_live_orders(), gw.book().order_count()) << "after step " << i;
+    ASSERT_EQ(gw.tracked_live_orders(), gw.book().order_count() + gw.book().stop_count()) << "after step " << i;
   }
   EXPECT_GT(fills, 1000u);
   gw.on_disconnect(1);
   gw.on_disconnect(2);
   EXPECT_EQ(gw.book().order_count(), 0u);
+  EXPECT_EQ(gw.book().stop_count(), 0u);
   EXPECT_EQ(gw.tracked_live_orders(), 0u);
+}
+INSTANTIATE_TEST_SUITE_P(Policies, GatewayRandom,
+                         ::testing::Values(StpPolicy::Off, StpPolicy::CancelNewest, StpPolicy::CancelOldest,
+                                           StpPolicy::CancelBoth),
+                         [](const auto& param) { return std::string(to_string(param.param)); });
+
+TEST(Gateway, SelfTradePreventionTreatsEachClientAsOneOwner) {
+  Gateway gw{StpPolicy::CancelOldest};
+  gw.on_connect(1);
+  gw.on_connect(2);
+  send(gw, 1, NewLimit{Side::Sell, 1, 100, 5});
+  send(gw, 1, NewLimit{Side::Buy, 2, 100, 5});  // own order: #1 is cancelled, #2 rests
+  const auto a = received(gw, 1);
+  EXPECT_TRUE(only<Fill>(a).empty());
+  ASSERT_EQ(only<Cancelled>(a).size(), 1u);
+  EXPECT_EQ(only<Cancelled>(a)[0].id, 1u);
+  send(gw, 2, NewLimit{Side::Sell, 1, 100, 5});  // somebody else: trades
+  EXPECT_EQ(only<Fill>(received(gw, 2)).size(), 1u);
+}
+
+TEST(Gateway, IcebergHidesItsSizeFromTheMarket) {
+  Gateway gw;
+  gw.on_connect(1);
+  gw.on_connect(2);
+  send(gw, 1, NewIceberg{Side::Sell, 1, 100, 50, 10});
+  EXPECT_EQ(only<TopOfBookMsg>(received(gw, 2)).at(0).ask_qty, 10);
+  send(gw, 2, NewMarket{Side::Buy, 1, 15});
+  EXPECT_EQ(only<TopOfBookMsg>(received(gw, 2)).at(0).ask_qty, 5);
+  const auto rested = only<Rested>(received(gw, 1));
+  ASSERT_EQ(rested.size(), 2u);  // on entry, and when the second part appeared
+  send(gw, 1, CancelReq{1});
+  EXPECT_EQ(only<Cancelled>(received(gw, 1)).at(0).qty, 35);
+}
+
+TEST(Gateway, StopOrderReportsAndDisconnect) {
+  Gateway gw;
+  gw.on_connect(1);
+  gw.on_connect(2);
+  send(gw, 2, NewLimit{Side::Sell, 1, 100, 5});
+  send(gw, 1, NewStop{Side::Buy, 1, 100, 0, 3});    // market order once 100 trades
+  send(gw, 1, NewStop{Side::Buy, 2, 200, 210, 3});  // never reached
+  EXPECT_EQ(only<Accepted>(received(gw, 1)).size(), 2u);
+  EXPECT_EQ(gw.book().stop_count(), 2u);
+
+  send(gw, 2, NewMarket{Side::Buy, 2, 1});
+  const auto a = received(gw, 1);
+  ASSERT_EQ(only<StopTriggered>(a).size(), 1u);
+  EXPECT_EQ(only<StopTriggered>(a)[0].id, 1u);
+  EXPECT_EQ(only<Fill>(a).at(0).qty, 3);
+  gw.on_disconnect(1);
+  EXPECT_EQ(gw.book().stop_count(), 0u);
 }
 
 }  // namespace
