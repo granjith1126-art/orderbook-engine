@@ -1,11 +1,52 @@
 # orderbook-engine
 
-A limit order book and matching engine written in C++20, built step by step
-from a simple, obviously-correct version towards a low-latency one, with tests
-and benchmarks at every step.
+[![CI](https://github.com/granjith1126-art/orderbook-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/granjith1126-art/orderbook-engine/actions/workflows/ci.yml)
 
-> Status: **v1 to v4 complete**, each with unit tests, a differential test
-> against v1, and benchmarks (see [Roadmap](#roadmap)).
+A limit order book and matching engine in C++20: the program at the centre of a
+stock exchange that pairs buyers with sellers. It is built four times, from a
+simple version that is easy to trust to one designed around the CPU cache. All
+four are tested to produce exactly the same output.
+
+* **43.6 million requests per second** on one core, **2.8x** the `std::map`
+  version, with median latency down from 86 to 49 ns and p99 from 258 to 124 ns
+  ([results](#benchmark)).
+* **No memory allocation while matching** (v3 and v4), checked by a test that
+  counts calls to `operator new`.
+* **Every version checked against v1**, event by event, on random order streams.
+* **TCP gateway** with a binary protocol, private execution reports and a public
+  market-data feed.
+* **150 tests** on Linux (GCC, Clang) and Windows (MSVC), and again under
+  AddressSanitizer and UndefinedBehaviorSanitizer.
+
+## Architecture
+
+```
+  obe_client ──TCP──> obe_server ──> Gateway ──┐          ┌──> private reports: fills, cancels, rejects
+                      select() loop  decode,   │          │
+                                     map ids   ├─> book ──┼──> public market data: trades, best bid/ask
+  order generator ───────────────> obe_replay ─┤  v1..v4  │
+  orders.csv ────────────────────>             │          └──> or a listener that prints, records, ignores
+  order generator ──> obe_bench, obe_live ─────┘
+```
+
+Inside v4, the fastest book:
+
+```
+  price levels (array, one slot per tick)         order pool (preallocated, 32 bytes each)
+  ┌───────┬───────┬───────┬───────┐               ┌────┬────┬────┬────┬────┬────┐
+  │ 99990 │ 99995 │100000 │100005 │  head/tail ──>│ #7 │free│ #3 │ #9 │free│ #4 │  linked by slot number,
+  └───────┴───────┴───────┴───────┘               └────┴────┴────┴────┴────┴────┘  oldest order first
+  bitmap of non-empty levels: 1 0 1 1                          ^
+  (finds the next best price 64 levels at a time)              │
+  hash index: order id ──> slot, 4 bytes per entry ────────────┘  (cancel and modify)
+```
+
+| Version | Main idea | Removes |
+|---|---|---|
+| v1 | `std::map` of prices, `std::list` queues | nothing: the readable reference |
+| v2 | Price levels in a flat array | the tree walk to find a price |
+| v3 | Preallocated order pool, intrusive lists, fixed hash table | heap allocation |
+| v4 | Compact layout, level bitmap, compile-time sides and listener | cache misses, branches, virtual calls |
 
 ## What it does
 
@@ -39,6 +80,7 @@ ctest --test-dir build --output-on-failure   # run the tests
 ./build/obe_demo                             # walk-through with printed events
 ./build/obe_bench                            # throughput + latency percentiles
 ./build/obe_live --rate 2000                 # live, auto-refreshing view of the book
+./build/obe_replay --save-orders orders.csv --market-data feed.csv   # orders and feed as CSV
 ./build/obe_server &                         # matching engine over TCP (port 9000)
 ./build/obe_client --orders 6 --print        # send orders, print every reply
 ./build/obe_client --orders 50000            # round-trip latency over the network stack
@@ -53,41 +95,73 @@ ctest --test-dir build -C Release --output-on-failure
 .\build\Release\obe_demo.exe
 .\build\Release\obe_bench.exe
 .\build\Release\obe_live.exe --rate 2000
+.\build\Release\obe_replay.exe --save-orders orders.csv --market-data feed.csv
 .\build\Release\obe_server.exe              # leave running; then in a second window:
 .\build\Release\obe_client.exe --orders 6 --print
 ```
 
-Benchmark options: `--orders N` (default 1,000,000), `--warmup N`, `--seed S`,
-and `--csv results.csv` to append a summary row (used later for the latency
-graph comparing versions). Sanitizer build: add `-DOBE_SANITIZE=ON`.
+Sanitizer build (GCC or Clang): add `-DOBE_SANITIZE=ON`.
+
+### Replaying orders
+
+`obe_replay` runs a stream of orders through the engine and writes the public
+market data. The stream comes from the random generator or from a CSV file, which
+can be written by hand to try a scenario:
+
+```
+type,id,side,price,qty             seq,event,side,price,qty,bid_price,bid_qty,ask_price,ask_qty
+LIMIT,1,BUY,100,40          =>     1,TOP,,,,100,40,0,0
+MARKET,2,SELL,0,10                 2,TRADE,SELL,100,10,,,,
+                                   3,TOP,,,,100,30,0,0
+```
+
+Run it with `obe_replay --in orders.csv --market-data feed.csv`. The same orders
+always give the same feed, byte for byte, with `--book v1` or `--book v4`.
 
 ## Benchmark
 
 ![Throughput and latency of v1 to v4](docs/latency.svg)
 
-1,000,000 requests after 200,000 warm-up requests; mix of 45% limit, 5% market,
-40% cancel, 10% modify; about 2,600 orders resting in the book. Median of 5 runs,
-pinned to one core of a shared 4-core cloud VM (GCC 13, `-O3`). Latency numbers
-include ~28 ns of clock-reading overhead. Run it on your own machine for real numbers.
+Each run is 1,000,000 requests after 200,000 warm-up requests: 45% limit, 5%
+market, 40% cancel, 10% modify, with about 2,300 orders resting in the book.
+Median of 15 runs, pinned to one core of a shared cloud VM (Intel Xeon 2.1 GHz,
+2 MB L2 per core, GCC 13, `-O3`). Latencies include about 24 ns for reading the clock.
 
 | version | throughput | p50 | p90 | p99 | p99.9 |
 |---|---|---|---|---|---|
-| v1 `std::map` | 11.2 M req/s | 111 ns | 216 ns | 379 ns | 594 ns |
-| v2 array levels | 16.0 M req/s | 89 ns | 158 ns | 279 ns | 455 ns |
-| v3 memory pool | 24.2 M req/s | 84 ns | 132 ns | 273 ns | 447 ns |
-| v4 cache-friendly | 31.9 M req/s | 81 ns | 115 ns | 205 ns | 398 ns |
+| v1 `std::map` | 15.5 M req/s | 86 ns | 157 ns | 258 ns | 442 ns |
+| v2 array levels | 18.8 M req/s | 76 ns | 133 ns | 236 ns | 409 ns |
+| v3 memory pool | 26.1 M req/s | 86 ns | 132 ns | 229 ns | 414 ns |
+| v4 cache-friendly | **43.6 M req/s** | **49 ns** | **70 ns** | **124 ns** | **261 ns** |
 
-v4 handles **2.8x** the throughput of v1 and cuts p99 latency by **46%**, with
-identical behaviour (checked event-for-event by the differential test).
-The far tail (p99.99, around 13-20 µs for every version) is the operating system
-interrupting the process on a shared VM, not the engine.
+The same benchmark on a Windows laptop (AMD Ryzen 5 7520U, 512 KB L2 per core,
+Visual Studio 2022, median of 5 runs, pinned):
 
-To redraw the graph:
+| version | throughput | p50 | p99 | p99.9 |
+|---|---|---|---|---|
+| v1 `std::map` | 11.9 M req/s | 120 ns | 311 ns | 491 ns |
+| v2 array levels | 13.5 M req/s | 110 ns | 291 ns | 471 ns |
+| v3 memory pool | 27.0 M req/s | 70 ns | 331 ns | 451 ns |
+| v4 cache-friendly | **44.9 M req/s** | **60 ns** | **170 ns** | **341 ns** |
+
+An early run on this laptop showed v4 no faster than v1. Finding out why led to a
+fairer benchmark and a faster v4: see
+[docs/windows-performance.md](docs/windows-performance.md).
+
+A full round trip through the TCP gateway on localhost takes about 32 µs
+(median). Nearly all of that is the operating system's network stack, which is
+why trading firms use kernel-bypass network cards and FPGAs.
+
+To measure it yourself and redraw the graph:
 
 ```bash
-for i in 1 2 3 4 5; do ./build/obe_bench --csv results.csv; done
+./build/obe_bench --runs 15 --cpu 2 --csv results.csv
 python tools/plot_latency.py results.csv docs/latency.svg
 ```
+
+Options: `--runs R` (default 5), `--orders N`, `--warmup N`, `--seed S`, `--cpu C`
+(pin to a core), `--csv FILE`. [docs/design.md](docs/design.md#9-how-the-benchmark-is-measured-and-its-limits)
+explains the method and its limits.
 
 ## Project layout
 
@@ -100,11 +174,14 @@ include/obe/
   v2/order_book.hpp       v2 book: flat array of price levels indexed by tick
   v3/order_book.hpp       v3 book: preallocated order pool, no allocation while matching
   v4/order_book.hpp       v4 book (header-only template): compact layout, level bitmap
-  detail/order_index.hpp  fixed-size open-addressing hash map (OrderId -> pool slot)
+  detail/order_index.hpp  v3 hash index: fixed-size open addressing (OrderId -> pool slot)
+  detail/compact_index.hpp  v4 hash index: same, 4 bytes per entry
+  market_data_csv.hpp     market-data feed as CSV
   net/protocol.hpp        binary wire protocol: fixed-size little-endian messages
   net/gateway.hpp         socket-free gateway: framing, id mapping, routing, market data
   net/socket.hpp          tiny portable TCP wrapper (Winsock / BSD sockets)
   sim/order_generator.hpp realistic random order stream + apply() helper
+  sim/order_csv.hpp       save and load order streams
 src/
   v1/order_book.cpp       v1 matching logic
   v2/order_book.cpp       v2 matching logic
@@ -112,26 +189,28 @@ src/
   net/protocol.cpp        encode / decode
   net/gateway.cpp         gateway logic
   sim/order_generator.cpp generator implementation
-tests/                    unit tests (run on every version), v2-only tests, v1-vs-v2 differential test
+  sim/order_csv.cpp       order file reading and writing
+tests/                    rule tests run on every version, differential, allocation, replay, network tests
 bench/                    latency/throughput benchmark
 tools/plot_latency.py     draws docs/latency.svg from benchmark CSV (no dependencies)
 apps/demo.cpp             readable demo that prints the ladder after each step
 apps/live_view.cpp        live terminal view: top 10 levels, recent trades, stats
+apps/replay.cpp           generate or load orders, write the market-data feed
 apps/gateway_server.cpp   TCP server: select() loop feeding the gateway
 apps/gateway_client.cpp   test client: sends generated orders, measures round trips
 docs/design.md            how and why it is built this way
+docs/windows-performance.md  a performance investigation, from symptom to fix
 ```
 
-## Roadmap
+## Limits and possible next steps
 
-- [x] **v1**: `std::map` price levels, `std::list` queues, `unordered_map` index. Correct and readable; the reference for all later versions.
-- [x] **v2**: price levels in a flat array indexed by tick (O(1) level lookup, best price tracked by index).
-- [x] **v3**: preallocated order pool, intrusive lists and a fixed-size hash index: zero heap allocation after start-up (proved by a test that counts allocations).
-- [x] **v4**: compact 32-byte orders, bitmap of non-empty levels, compile-time sides, listener as a template parameter.
-- [x] Differential testing: every version replays the same streams and must produce exactly v1's events.
-- [x] Latency graph comparing v1 to v4.
-- [x] Live terminal view of the book (`obe_live`).
-- [x] TCP gateway with a binary protocol, private execution reports, public market data, and cancel-on-disconnect (`obe_server`, `obe_client`).
-- [ ] Optional: FPGA (Verilog) top-of-book / parser experiment.
+* One instrument per book and one thread, by design. Real exchanges scale by
+  running one engine per group of instruments.
+* The benchmark uses synthetic orders, not recorded market data.
+* The gateway's sends are blocking, so a client that stops reading can stall it.
+  Non-blocking sockets with a bounded queue per client would fix that.
+* Not implemented: self-trade prevention, iceberg and stop orders, recovery from
+  a saved request log.
 
-See [docs/design.md](docs/design.md) for the design walk-through.
+[docs/design.md](docs/design.md) walks through the design and the reasoning
+behind each choice.

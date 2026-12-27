@@ -75,15 +75,16 @@ inline bool fits_in_select([[maybe_unused]] socket_t s, [[maybe_unused]] std::si
 #endif
 }
 
-// Listening socket on 0.0.0.0:port, or kInvalidSocket on failure.
-inline socket_t listen_on(std::uint16_t port) {
+// Listening socket on `port`, or kInvalidSocket on failure. By default only
+// programs on this computer can connect; `any_address` opens it to the network.
+inline socket_t listen_on(std::uint16_t port, bool any_address = false) {
   socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == kInvalidSocket) return s;
   int one = 1;
   setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one), sizeof one);
   sockaddr_in addr{};
   addr.sin_family = AF_INET;
-  addr.sin_addr.s_addr = htonl(INADDR_ANY);
+  addr.sin_addr.s_addr = htonl(any_address ? INADDR_ANY : INADDR_LOOPBACK);
   addr.sin_port = htons(port);
   if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 || listen(s, 16) != 0) {
     close_socket(s);

@@ -29,6 +29,18 @@ jobs:
       - name: Demo
         shell: bash
         run: ./build/obe_demo || ./build/Release/obe_demo.exe
+      - name: Replay and TCP gateway
+        shell: bash
+        run: |
+          bin=./build; [ -x "$bin/obe_replay" ] || bin=./build/Release
+          "$bin/obe_replay" --save-orders orders.csv --market-data v4.csv
+          "$bin/obe_replay" --in orders.csv --market-data v1.csv --book v1
+          cmp v1.csv v4.csv
+          "$bin/obe_server" --port 9100 &
+          server=$!
+          sleep 2
+          "$bin/obe_client" --port 9100 --orders 5000
+          kill $server
       - name: Quick benchmark
         shell: bash
         run: ./build/obe_bench --orders 200000 --warmup 50000 || ./build/Release/obe_bench.exe --orders 200000 --warmup 50000

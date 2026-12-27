@@ -9,54 +9,54 @@
 <line x1="570.0" y1="64" x2="570.0" y2="326" stroke="#e5e5e5"/>
 <text x="570.0" y="344" text-anchor="middle" fill="#666666">0</text>
 <line x1="225.0" y1="64" x2="225.0" y2="326" stroke="#e5e5e5"/>
-<text x="225.0" y="344" text-anchor="middle" fill="#666666">10</text>
+<text x="225.0" y="344" text-anchor="middle" fill="#666666">12.5</text>
 <line x1="645.0" y1="64" x2="645.0" y2="326" stroke="#e5e5e5"/>
-<text x="645.0" y="344" text-anchor="middle" fill="#666666">200</text>
+<text x="645.0" y="344" text-anchor="middle" fill="#666666">125</text>
 <line x1="300.0" y1="64" x2="300.0" y2="326" stroke="#e5e5e5"/>
-<text x="300.0" y="344" text-anchor="middle" fill="#666666">20</text>
+<text x="300.0" y="344" text-anchor="middle" fill="#666666">25</text>
 <line x1="720.0" y1="64" x2="720.0" y2="326" stroke="#e5e5e5"/>
-<text x="720.0" y="344" text-anchor="middle" fill="#666666">400</text>
+<text x="720.0" y="344" text-anchor="middle" fill="#666666">250</text>
 <line x1="375.0" y1="64" x2="375.0" y2="326" stroke="#e5e5e5"/>
-<text x="375.0" y="344" text-anchor="middle" fill="#666666">30</text>
+<text x="375.0" y="344" text-anchor="middle" fill="#666666">37.5</text>
 <line x1="795.0" y1="64" x2="795.0" y2="326" stroke="#e5e5e5"/>
-<text x="795.0" y="344" text-anchor="middle" fill="#666666">600</text>
+<text x="795.0" y="344" text-anchor="middle" fill="#666666">375</text>
 <line x1="450.0" y1="64" x2="450.0" y2="326" stroke="#e5e5e5"/>
-<text x="450.0" y="344" text-anchor="middle" fill="#666666">40</text>
+<text x="450.0" y="344" text-anchor="middle" fill="#666666">50</text>
 <line x1="870.0" y1="64" x2="870.0" y2="326" stroke="#e5e5e5"/>
-<text x="870.0" y="344" text-anchor="middle" fill="#666666">800</text>
+<text x="870.0" y="344" text-anchor="middle" fill="#666666">500</text>
 <text x="138" y="98.0" text-anchor="end" fill="#191919">v1 std::map</text>
-<path d="M150.0,84.0 H229.6 Q233.6,84.0 233.6,88.0 V102.0 Q233.6,106.0 229.6,106.0 H150.0 Z" fill="#2370cd"><title>v1 std::map: 11.2 M req/s</title></path>
-<text x="239.6" y="100" fill="#191919">11.2</text>
-<path d="M570.0,74.0 H607.6 Q611.6,74.0 611.6,78.0 V84.0 Q611.6,88.0 607.6,88.0 H570.0 Z" fill="#84b9f3"><title>v1 std::map median (p50): 111 ns</title></path>
-<path d="M570.0,90.0 H708.1 Q712.1,90.0 712.1,94.0 V100.0 Q712.1,104.0 708.1,104.0 H570.0 Z" fill="#2370cd"><title>v1 std::map p99: 379 ns</title></path>
-<path d="M570.0,106.0 H788.8 Q792.8,106.0 792.8,110.0 V116.0 Q792.8,120.0 788.8,120.0 H570.0 Z" fill="#0e3d7e"><title>v1 std::map p99.9: 594 ns</title></path>
-<text x="798.8" y="117" fill="#666666">594</text>
+<path d="M150.0,84.0 H239.2 Q243.2,84.0 243.2,88.0 V102.0 Q243.2,106.0 239.2,106.0 H150.0 Z" fill="#2370cd"><title>v1 std::map: 15.5 M req/s</title></path>
+<text x="249.2" y="100" fill="#191919">15.5</text>
+<path d="M570.0,74.0 H617.6 Q621.6,74.0 621.6,78.0 V84.0 Q621.6,88.0 617.6,88.0 H570.0 Z" fill="#84b9f3"><title>v1 std::map median (p50): 86 ns</title></path>
+<path d="M570.0,90.0 H720.8 Q724.8,90.0 724.8,94.0 V100.0 Q724.8,104.0 720.8,104.0 H570.0 Z" fill="#2370cd"><title>v1 std::map p99: 258 ns</title></path>
+<path d="M570.0,106.0 H831.2 Q835.2,106.0 835.2,110.0 V116.0 Q835.2,120.0 831.2,120.0 H570.0 Z" fill="#0e3d7e"><title>v1 std::map p99.9: 442 ns</title></path>
+<text x="841.2" y="117" fill="#666666">442</text>
 <text x="138" y="162.0" text-anchor="end" fill="#191919">v2 array levels</text>
-<path d="M150.0,148.0 H265.7 Q269.7,148.0 269.7,152.0 V166.0 Q269.7,170.0 265.7,170.0 H150.0 Z" fill="#2370cd"><title>v2 array levels: 16.0 M req/s</title></path>
-<text x="275.7" y="164" fill="#191919">16.0</text>
-<path d="M570.0,138.0 H599.4 Q603.4,138.0 603.4,142.0 V148.0 Q603.4,152.0 599.4,152.0 H570.0 Z" fill="#84b9f3"><title>v2 array levels median (p50): 89 ns</title></path>
-<path d="M570.0,154.0 H670.6 Q674.6,154.0 674.6,158.0 V164.0 Q674.6,168.0 670.6,168.0 H570.0 Z" fill="#2370cd"><title>v2 array levels p99: 279 ns</title></path>
-<path d="M570.0,170.0 H736.6 Q740.6,170.0 740.6,174.0 V180.0 Q740.6,184.0 736.6,184.0 H570.0 Z" fill="#0e3d7e"><title>v2 array levels p99.9: 455 ns</title></path>
-<text x="746.6" y="181" fill="#666666">455</text>
+<path d="M150.0,148.0 H258.7 Q262.7,148.0 262.7,152.0 V166.0 Q262.7,170.0 258.7,170.0 H150.0 Z" fill="#2370cd"><title>v2 array levels: 18.8 M req/s</title></path>
+<text x="268.7" y="164" fill="#191919">18.8</text>
+<path d="M570.0,138.0 H611.6 Q615.6,138.0 615.6,142.0 V148.0 Q615.6,152.0 611.6,152.0 H570.0 Z" fill="#84b9f3"><title>v2 array levels median (p50): 76 ns</title></path>
+<path d="M570.0,154.0 H707.6 Q711.6,154.0 711.6,158.0 V164.0 Q711.6,168.0 707.6,168.0 H570.0 Z" fill="#2370cd"><title>v2 array levels p99: 236 ns</title></path>
+<path d="M570.0,170.0 H811.4 Q815.4,170.0 815.4,174.0 V180.0 Q815.4,184.0 811.4,184.0 H570.0 Z" fill="#0e3d7e"><title>v2 array levels p99.9: 409 ns</title></path>
+<text x="821.4" y="181" fill="#666666">409</text>
 <text x="138" y="226.0" text-anchor="end" fill="#191919">v3 memory pool</text>
-<path d="M150.0,212.0 H327.3 Q331.3,212.0 331.3,216.0 V230.0 Q331.3,234.0 327.3,234.0 H150.0 Z" fill="#2370cd"><title>v3 memory pool: 24.2 M req/s</title></path>
-<text x="337.3" y="228" fill="#191919">24.2</text>
-<path d="M570.0,202.0 H597.5 Q601.5,202.0 601.5,206.0 V212.0 Q601.5,216.0 597.5,216.0 H570.0 Z" fill="#84b9f3"><title>v3 memory pool median (p50): 84 ns</title></path>
-<path d="M570.0,218.0 H668.4 Q672.4,218.0 672.4,222.0 V228.0 Q672.4,232.0 668.4,232.0 H570.0 Z" fill="#2370cd"><title>v3 memory pool p99: 273 ns</title></path>
-<path d="M570.0,234.0 H733.6 Q737.6,234.0 737.6,238.0 V244.0 Q737.6,248.0 733.6,248.0 H570.0 Z" fill="#0e3d7e"><title>v3 memory pool p99.9: 447 ns</title></path>
-<text x="743.6" y="245" fill="#666666">447</text>
+<path d="M150.0,212.0 H302.3 Q306.3,212.0 306.3,216.0 V230.0 Q306.3,234.0 302.3,234.0 H150.0 Z" fill="#2370cd"><title>v3 memory pool: 26.0 M req/s</title></path>
+<text x="312.3" y="228" fill="#191919">26.0</text>
+<path d="M570.0,202.0 H617.6 Q621.6,202.0 621.6,206.0 V212.0 Q621.6,216.0 617.6,216.0 H570.0 Z" fill="#84b9f3"><title>v3 memory pool median (p50): 86 ns</title></path>
+<path d="M570.0,218.0 H703.4 Q707.4,218.0 707.4,222.0 V228.0 Q707.4,232.0 703.4,232.0 H570.0 Z" fill="#2370cd"><title>v3 memory pool p99: 229 ns</title></path>
+<path d="M570.0,234.0 H814.4 Q818.4,234.0 818.4,238.0 V244.0 Q818.4,248.0 814.4,248.0 H570.0 Z" fill="#0e3d7e"><title>v3 memory pool p99.9: 414 ns</title></path>
+<text x="824.4" y="245" fill="#666666">414</text>
 <text x="138" y="290.0" text-anchor="end" fill="#191919">v4 cache-friendly</text>
-<path d="M150.0,276.0 H385.5 Q389.5,276.0 389.5,280.0 V294.0 Q389.5,298.0 385.5,298.0 H150.0 Z" fill="#2370cd"><title>v4 cache-friendly: 31.9 M req/s</title></path>
-<text x="395.5" y="292" fill="#191919">31.9</text>
-<path d="M570.0,266.0 H596.4 Q600.4,266.0 600.4,270.0 V276.0 Q600.4,280.0 596.4,280.0 H570.0 Z" fill="#84b9f3"><title>v4 cache-friendly median (p50): 81 ns</title></path>
-<path d="M570.0,282.0 H642.9 Q646.9,282.0 646.9,286.0 V292.0 Q646.9,296.0 642.9,296.0 H570.0 Z" fill="#2370cd"><title>v4 cache-friendly p99: 205 ns</title></path>
-<path d="M570.0,298.0 H715.2 Q719.2,298.0 719.2,302.0 V308.0 Q719.2,312.0 715.2,312.0 H570.0 Z" fill="#0e3d7e"><title>v4 cache-friendly p99.9: 398 ns</title></path>
-<text x="725.2" y="309" fill="#666666">398</text>
+<path d="M150.0,276.0 H407.4 Q411.4,276.0 411.4,280.0 V294.0 Q411.4,298.0 407.4,298.0 H150.0 Z" fill="#2370cd"><title>v4 cache-friendly: 43.6 M req/s</title></path>
+<text x="417.4" y="292" fill="#191919">43.6</text>
+<path d="M570.0,266.0 H595.4 Q599.4,266.0 599.4,270.0 V276.0 Q599.4,280.0 595.4,280.0 H570.0 Z" fill="#84b9f3"><title>v4 cache-friendly median (p50): 49 ns</title></path>
+<path d="M570.0,282.0 H640.4 Q644.4,282.0 644.4,286.0 V292.0 Q644.4,296.0 640.4,296.0 H570.0 Z" fill="#2370cd"><title>v4 cache-friendly p99: 124 ns</title></path>
+<path d="M570.0,298.0 H722.6 Q726.6,298.0 726.6,302.0 V308.0 Q726.6,312.0 722.6,312.0 H570.0 Z" fill="#0e3d7e"><title>v4 cache-friendly p99.9: 261 ns</title></path>
+<text x="732.6" y="309" fill="#666666">261</text>
 <rect x="570" y="356" width="12" height="12" rx="2" fill="#84b9f3"/>
 <text x="588" y="366" fill="#191919">median (p50)</text>
 <rect x="704" y="356" width="12" height="12" rx="2" fill="#2370cd"/>
 <text x="722" y="366" fill="#191919">p99</text>
 <rect x="766" y="356" width="12" height="12" rx="2" fill="#0e3d7e"/>
 <text x="784" y="366" fill="#191919">p99.9</text>
-<text x="150" y="366" fill="#666666">median of 5 runs, 1M requests each</text>
+<text x="150" y="366" fill="#666666">median of 15 runs, 1M requests each</text>
 </svg>

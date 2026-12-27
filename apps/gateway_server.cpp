@@ -1,6 +1,9 @@
 // gateway_server.cpp - TCP server that runs the matching engine.
 //
-// Usage: obe_server [--port 9000]
+// Usage: obe_server [--port 9000] [--public]
+//
+// Only programs on this computer can connect, unless --public is given: there
+// is no login, so do not open it on a network you do not trust.
 //
 // One thread, one loop: select() waits until a socket has data, the bytes go
 // to the Gateway (which talks to the order book), and whatever the Gateway
@@ -20,12 +23,14 @@ using namespace obe::net;
 
 int main(int argc, char** argv) {
   std::uint16_t port = 9000;
-  for (int i = 1; i + 1 < argc; ++i) {
-    if (!std::strcmp(argv[i], "--port")) port = static_cast<std::uint16_t>(std::atoi(argv[++i]));
+  bool any_address = false;
+  for (int i = 1; i < argc; ++i) {
+    if (!std::strcmp(argv[i], "--public")) any_address = true;
+    else if (!std::strcmp(argv[i], "--port") && i + 1 < argc) port = static_cast<std::uint16_t>(std::atoi(argv[++i]));
   }
 
   [[maybe_unused]] NetInit net;  // starts Winsock on Windows; does nothing elsewhere
-  socket_t listener = listen_on(port);
+  socket_t listener = listen_on(port, any_address);
   if (listener == kInvalidSocket) {
     std::fprintf(stderr, "could not listen on port %u\n", port);
     return 1;

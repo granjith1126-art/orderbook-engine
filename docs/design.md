@@ -1,7 +1,9 @@
-# Design notes (v1)
+# Design notes
 
-This document explains how the v1 engine works and why. Read it next to
-`include/obe/v1/order_book.hpp` and `src/v1/order_book.cpp`.
+How the engine works and why. Sections 1 to 5 cover v1, which defines the
+behaviour; read them next to `include/obe/v1/order_book.hpp` and
+`src/v1/order_book.cpp`. Sections 6 to 8 explain what each later version
+changes, and the rest covers measurement, networking and tools.
 
 ## 1. The request flow
 
@@ -128,19 +130,30 @@ it has to fit the cache.
   index), so two fit in a 64-byte cache line. A level is 24 bytes.
 * **Compile-time sides.** `match<Side, HasLimit>` is instantiated four times,
   so the fill loop has no "is this a buy?" or "is there a limit?" branches.
+* **Compact hash index.** `detail::CompactIndex` stores a 4-byte slot number
+  per entry instead of a 16-byte `{id, slot}` pair, and reads the id back from
+  the order itself. For 65,536 orders the table is 512 KB instead of 2 MB. The
+  measurements behind this are in [windows-performance.md](windows-performance.md).
 
-Result (see README): v1 -> v4 is 11.2 -> 31.9 million requests/sec and p99
-379 -> 205 ns, with identical output.
+The results are in the README. The output of every version is identical.
 
 ## 9. How the benchmark is measured, and its limits
 
-* The request stream is generated before timing starts.
+* The request stream is generated before timing starts, and is the same on
+  every platform for a given seed.
 * Each version first replays 200,000 warm-up requests.
-* Latency: `steady_clock` around every request. Reading the clock costs ~28 ns
-  and is included; a production setup would use the CPU's cycle counter
-  (`rdtsc`) and a dedicated, isolated core.
-* Throughput: a second, fresh run with no per-request timing.
-* Run several times and take the median: a shared VM is noisy.
+* **Latency:** the CPU's time-stamp counter (`rdtsc`) is read before and after
+  every request. Reading it costs about 24 ns, which is included.
+  `steady_clock` was used at first, but on Windows it only ticks every 100 ns,
+  longer than a typical request.
+* **Throughput:** a second, fresh run with no per-request timing. Without
+  the timer and its fences the CPU overlaps neighbouring requests, so
+  1 / throughput is lower than the median latency.
+* **Repeats:** the versions take turns and the median is reported, so a CPU
+  that slows down as it heats up affects all of them equally.
+* **Limits:** random synthetic orders, one instrument, a small book (about
+  2,300 resting orders), and a shared machine. Real numbers would need
+  recorded market data and an isolated core.
 
 ## 10. The TCP gateway and market data
 
@@ -165,9 +178,28 @@ obe_client --TCP--> obe_server: select() loop --bytes--> Gateway --calls--> v4 b
 * **Single thread:** one `select()` loop handles every client in arrival order.
   No locks are needed, and arrival order is the "time" in price-time priority.
 * **Measured:** round trip over localhost TCP (client -> server -> book ->
-  client) is ~37 µs median on the cloud VM. Almost all of that is the kernel's
-  network stack, about 400x the engine's own ~80 ns. That is why HFT systems use
+  client) is ~32 µs median on the cloud VM. Almost all of that is the kernel's
+  network stack, over 600x the engine's own ~50 ns. That is why HFT systems use
   kernel-bypass networking (e.g. Solarflare/onload, DPDK) or FPGAs.
 * **Message order:** private reports for a request arrive in the order the book
   produced them (fills, then rested), and the final Accepted or Rejected comes
   last, so a client knows a request is finished when it sees one.
+* **Limits on clients:** orders above 10^12 shares are rejected, because level
+  totals are 64-bit sums that a few huge orders could overflow. Connections
+  beyond what `select()` can watch are refused.
+* **Known weakness:** sends are blocking, so a client that stops reading will
+  eventually stall the loop for everyone. A production gateway would use
+  non-blocking sockets with a bounded queue per client and disconnect slow
+  readers, and would publish market data over UDP multicast.
+
+## 11. Order files and the market-data feed
+
+`obe_replay` runs a stream of requests through the book without a network. The
+requests come from the generator or a CSV file (`sim/order_csv.hpp`), and the
+public feed can be written as CSV (`market_data_csv.hpp`): anonymous trades and
+best bid/ask changes, with a sequence number so a reader can spot a gap.
+
+Because the book has no clock, threads or randomness, the same input always
+gives the same output. The tests check that v1 and v4 produce byte-identical
+feeds. Real exchanges rely on this property for recovery: replaying the
+request log rebuilds the exact state.

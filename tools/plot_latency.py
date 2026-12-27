@@ -45,7 +45,7 @@ def bar(x, y, w, h, color, title):
 
 def nice_max(v):
     for mag in (1, 10, 100, 1000, 10000):
-        for step in (1, 2, 2.5, 5):
+        for step in (1, 1.25, 1.5, 2, 2.5, 5):
             if step * mag * 4 >= v:
                 return step * mag * 4, step * mag
     return v, v / 4
