@@ -50,6 +50,31 @@ inline void set_no_delay(socket_t s) {
   setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof one);
 }
 
+// On Linux/macOS, writing to a connection the peer has closed kills the whole
+// process with SIGPIPE by default. One rude client must not stop the exchange,
+// so ask for an ordinary error instead. Linux: a flag on every send().
+// macOS: a socket option. Windows never sends the signal.
+#ifdef MSG_NOSIGNAL
+inline constexpr int kSendFlags = MSG_NOSIGNAL;
+#else
+inline constexpr int kSendFlags = 0;
+#endif
+inline void set_no_sigpipe([[maybe_unused]] socket_t s) {
+#ifdef SO_NOSIGPIPE
+  int one = 1;
+  setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+}
+
+// select() can only watch FD_SETSIZE sockets; going past that corrupts memory.
+inline bool fits_in_select([[maybe_unused]] socket_t s, [[maybe_unused]] std::size_t already_watched) {
+#ifdef _WIN32
+  return already_watched < FD_SETSIZE;  // Windows limits how many
+#else
+  return s < FD_SETSIZE;  // elsewhere the limit is on the descriptor's value
+#endif
+}
+
 // Listening socket on 0.0.0.0:port, or kInvalidSocket on failure.
 inline socket_t listen_on(std::uint16_t port) {
   socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -80,13 +105,14 @@ inline socket_t connect_to(const std::string& host, std::uint16_t port) {
     return kInvalidSocket;
   }
   set_no_delay(s);
+  set_no_sigpipe(s);
   return s;
 }
 
 // Send all bytes (send() may write only part of them). False on error.
 inline bool send_all(socket_t s, const std::uint8_t* data, std::size_t len) {
   while (len > 0) {
-    const auto n = send(s, reinterpret_cast<const char*>(data), static_cast<int>(len), 0);
+    const auto n = send(s, reinterpret_cast<const char*>(data), static_cast<int>(len), kSendFlags);
     if (n <= 0) return false;
     data += n;
     len -= static_cast<std::size_t>(n);

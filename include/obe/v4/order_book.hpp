@@ -1,7 +1,7 @@
 // v4/order_book.hpp - v3 plus the details that matter at the nanosecond level.
 //
 // v4 keeps v3's design (price array, preallocated pool, intrusive lists, fixed
-// hash index, no allocation) and changes four things:
+// hash index, no allocation) and changes five things:
 //
 // 1. The listener is a TEMPLATE PARAMETER, not a virtual interface.
 //      BasicOrderBook<MyListener> calls MyListener's methods directly, so the
@@ -26,6 +26,10 @@
 //      buy?" is decided by the compiler, not checked at run time on every
 //      fill. [[likely]] / [[unlikely]] hint the common paths.
 //
+// 5. A COMPACT HASH INDEX (detail/compact_index.hpp).
+//      4 bytes per entry instead of 16, so the table for 65,536 orders is
+//      512 KB instead of 2 MB and fits the L2 cache of a laptop CPU.
+//
 // Behaviour is identical to v1: the full unit suite and the differential test
 // run against v4 too.
 #pragma once
@@ -37,7 +41,7 @@
 #include <optional>
 #include <vector>
 
-#include "obe/detail/order_index.hpp"
+#include "obe/detail/compact_index.hpp"
 #include "obe/events.hpp"
 #include "obe/types.hpp"
 
@@ -123,7 +127,7 @@ class BasicOrderBook {
     if (qty <= 0) [[unlikely]] return reject(id, RejectReason::InvalidQuantity);
     if (price <= 0) [[unlikely]] return reject(id, RejectReason::InvalidPrice);
     if (!valid_price(price)) [[unlikely]] return reject(id, RejectReason::PriceOutOfRange);
-    if (index_.contains(id)) [[unlikely]] return reject(id, RejectReason::DuplicateOrderId);
+    if (find(id) != kNil) [[unlikely]] return reject(id, RejectReason::DuplicateOrderId);
     if (free_head_ == kNil) [[unlikely]] return reject(id, RejectReason::BookFull);
 
     enter_limit(id, side, to_index(price), qty);
@@ -133,7 +137,7 @@ class BasicOrderBook {
 
   bool add_market(OrderId id, Side side, Qty qty) {
     if (qty <= 0) [[unlikely]] return reject(id, RejectReason::InvalidQuantity);
-    if (index_.contains(id)) [[unlikely]] return reject(id, RejectReason::DuplicateOrderId);
+    if (find(id) != kNil) [[unlikely]] return reject(id, RejectReason::DuplicateOrderId);
 
     Qty remaining = qty;
     if (side == Side::Buy) {
@@ -147,8 +151,8 @@ class BasicOrderBook {
   }
 
   bool cancel(OrderId id) {
-    const Slot s = index_.find(id);
-    if (s == detail::OrderIndex::kNotFound) [[unlikely]] return reject(id, RejectReason::UnknownOrderId);
+    const Slot s = find(id);
+    if (s == kNil) [[unlikely]] return reject(id, RejectReason::UnknownOrderId);
     const Qty remaining = pool_[s].qty;
     remove(s);
     listener_.on_cancelled(id, remaining);
@@ -157,8 +161,8 @@ class BasicOrderBook {
   }
 
   bool modify(OrderId id, Price new_price, Qty new_qty) {
-    const Slot s = index_.find(id);
-    if (s == detail::OrderIndex::kNotFound) [[unlikely]] return reject(id, RejectReason::UnknownOrderId);
+    const Slot s = find(id);
+    if (s == kNil) [[unlikely]] return reject(id, RejectReason::UnknownOrderId);
     if (new_qty <= 0) [[unlikely]] return reject(id, RejectReason::InvalidQuantity);
     if (new_price <= 0) [[unlikely]] return reject(id, RejectReason::InvalidPrice);
     if (!valid_price(new_price)) [[unlikely]] return reject(id, RejectReason::PriceOutOfRange);
@@ -253,6 +257,13 @@ class BasicOrderBook {
     Qty           total_qty = 0;
   };
 
+  // The index stores only slot numbers and reads ids back from the pool.
+  auto key_of() const {
+    return [pool = pool_.data()](Slot s) { return pool[s].id; };
+  }
+  Slot find(OrderId id) const { return index_.find(id, key_of()); }
+  static_assert(detail::CompactIndex::kNotFound == kNil);
+
   bool reject(OrderId id, RejectReason r) {
     listener_.on_rejected(id, r);
     return false;
@@ -305,7 +316,7 @@ class BasicOrderBook {
         listener_.on_trade(Trade{taker_id, maker.id, TakerSide, level_price, fill});
 
         if (maker.qty == 0) {
-          index_.erase(maker.id);
+          index_.erase(maker.id, s, key_of());
           // Maker is the head: pop it without the general unlink.
           level.head = maker.next;
           if (level.head != kNil) pool_[level.head].prev = kNil; else level.tail = kNil;
@@ -347,7 +358,7 @@ class BasicOrderBook {
     if (o.next != kNil) pool_[o.next].prev = o.prev; else level.tail = o.prev;
     --level.count;
     level.total_qty -= o.qty;
-    index_.erase(o.id);
+    index_.erase(o.id, s, key_of());
     const Side side = o.side;
     const std::size_t idx = o.level;
     free_slot(s);
@@ -406,7 +417,7 @@ class BasicOrderBook {
   std::size_t        live_ask_levels_ = 0;
   std::vector<Order> pool_;
   Slot               free_head_ = kNil;
-  detail::OrderIndex index_;
+  detail::CompactIndex index_;
   TopOfBook          last_tob_{};
 };
 

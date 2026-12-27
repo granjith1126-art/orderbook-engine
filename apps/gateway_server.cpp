@@ -59,8 +59,11 @@ int main(int argc, char** argv) {
     // 2. New connection?
     if (FD_ISSET(listener, &readable)) {
       socket_t s = accept(listener, nullptr, nullptr);
-      if (s != kInvalidSocket) {
+      if (s != kInvalidSocket && !fits_in_select(s, clients.size() + 1)) {
+        close_socket(s);  // full: refuse the connection
+      } else if (s != kInvalidSocket) {
         set_no_delay(s);
+        set_no_sigpipe(s);
         const ClientId id = next_client++;
         clients[id] = s;
         gateway.on_connect(id);
@@ -79,13 +82,17 @@ int main(int argc, char** argv) {
     }
     for (ClientId id : to_drop) drop(id);
 
-    // 4. Flush replies and market data to every client.
-    to_drop.clear();
-    for (const auto& [id, s] : clients) {
-      const auto out = gateway.take_output(id);
-      if (!out.empty() && !send_all(s, out.data(), out.size())) to_drop.push_back(id);
-    }
-    for (ClientId id : to_drop) drop(id);
+    // 4. Flush replies and market data to every client. Dropping a client
+    //    cancels its orders, which creates new market data for the others, so
+    //    repeat until a pass drops nobody.
+    do {
+      to_drop.clear();
+      for (const auto& [id, s] : clients) {
+        const auto out = gateway.take_output(id);
+        if (!out.empty() && !send_all(s, out.data(), out.size())) to_drop.push_back(id);
+      }
+      for (ClientId id : to_drop) drop(id);
+    } while (!to_drop.empty());
   }
   close_socket(listener);
   return 0;

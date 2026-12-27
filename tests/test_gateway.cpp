@@ -112,6 +112,18 @@ TEST(Gateway, BookRejectsAreReportedWithClientId) {
   EXPECT_EQ(rej[0].reason, RejectReason::InvalidQuantity);
 }
 
+TEST(Gateway, HugeQuantitiesAreRejectedBeforeTheyCanOverflow) {
+  Gateway gw;
+  gw.on_connect(1);
+  send(gw, 1, NewLimit{Side::Buy, 1, 100, INT64_MAX});
+  send(gw, 1, NewLimit{Side::Buy, 2, 100, kMaxOrderQty});
+  send(gw, 1, ModifyReq{2, 100, kMaxOrderQty + 1});
+  const auto rej = only<Rejected>(received(gw, 1));
+  ASSERT_EQ(rej.size(), 2u);
+  EXPECT_EQ(rej[1].reason, RejectReason::InvalidQuantity);
+  EXPECT_EQ(gw.book().volume_at(Side::Buy, 100), kMaxOrderQty);
+}
+
 TEST(Gateway, DisconnectCancelsRestingOrders) {
   Gateway gw;
   gw.on_connect(1);

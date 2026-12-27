@@ -61,6 +61,13 @@ void Gateway::handle(ClientId client, const Message& m) {
       [&](const auto& msg) {
         using T = std::decay_t<decltype(msg)>;
 
+        if constexpr (std::is_same_v<T, NewLimit> || std::is_same_v<T, NewMarket> || std::is_same_v<T, ModifyReq>) {
+          if (msg.qty > kMaxOrderQty) {
+            send(client, Rejected{RejectReason::InvalidQuantity, msg.id});
+            return;
+          }
+        }
+
         if constexpr (std::is_same_v<T, NewLimit> || std::is_same_v<T, NewMarket>) {
           current_client_order_id_ = msg.id;
           if (s.live.contains(msg.id)) {  // this client already has a live order with this id

@@ -32,6 +32,10 @@ namespace obe::net {
 
 using ClientId = std::uint32_t;
 
+// Largest order the gateway lets through. A level's total quantity is a 64-bit
+// sum; without a cap a hostile client could overflow it with a few huge orders.
+inline constexpr Qty kMaxOrderQty = 1'000'000'000'000;
+
 class Gateway final : public EventListener {
  public:
   Gateway();

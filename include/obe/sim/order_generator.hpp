@@ -2,8 +2,10 @@
 //
 // Used by the benchmark (to measure latency on market-like traffic) and by
 // the tests (to hammer the book with millions of mixed requests and check it
-// never breaks). Same seed => exactly the same stream, so results are
-// reproducible.
+// never breaks). Same seed => exactly the same stream on every compiler and
+// operating system. (std::uniform_int_distribution and friends do not promise
+// that: each standard library may implement them differently. So only the raw
+// std::mt19937_64 numbers, which ARE standardised, are used.)
 //
 // The model, in plain words:
 //   * There is a "mid price" that drifts randomly, one tick at a time.
@@ -82,6 +84,9 @@ class OrderGenerator {
   Command make_market();
   Command make_cancel();
   Command make_modify();
+
+  double       unit();                                   // uniform in [0, 1)
+  std::int64_t uniform(std::int64_t lo, std::int64_t hi); // uniform in [lo, hi]
 
   Side  random_side();
   Qty   random_qty();
