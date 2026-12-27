@@ -8,19 +8,12 @@
 // Only programs on this computer can connect, unless --public is given: there
 // is no login, so do not open it on a network you do not trust.
 //
-// One thread, one loop: select() waits until a socket has data, the bytes go
-// to the Gateway (which talks to the order book), and whatever the Gateway
-// wants to send is written back. A single-threaded loop is how many real
-// matching engines work: no locks, and every request is handled in arrival
-// order, which is exactly what price-time priority needs.
+// The server itself is in net/server.hpp.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <map>
-#include <vector>
 
-#include "obe/net/gateway.hpp"
-#include "obe/net/socket.hpp"
+#include "obe/net/server.hpp"
 
 using namespace obe::net;
 
@@ -49,68 +42,7 @@ int main(int argc, char** argv) {
   }
   std::printf("matching engine gateway listening on port %u (Ctrl+C to stop)\n", port);
 
-  Gateway gateway{stp};
-  std::map<ClientId, socket_t> clients;
-  ClientId next_client = 1;
-  std::vector<std::uint8_t> buf(64 * 1024);
-
-  auto drop = [&](ClientId id) {
-    close_socket(clients[id]);
-    clients.erase(id);
-    gateway.on_disconnect(id);  // cancels its resting orders
-    std::printf("client %u disconnected (%zu connected)\n", id, clients.size());
-  };
-
-  while (true) {
-    // 1. Wait until the listener or a client socket is readable.
-    fd_set readable;
-    FD_ZERO(&readable);
-    FD_SET(listener, &readable);
-    socket_t max_fd = listener;
-    for (const auto& [id, s] : clients) {
-      FD_SET(s, &readable);
-      if (s > max_fd) max_fd = s;
-    }
-    if (select(static_cast<int>(max_fd + 1), &readable, nullptr, nullptr, nullptr) < 0) break;
-
-    // 2. New connection?
-    if (FD_ISSET(listener, &readable)) {
-      socket_t s = accept(listener, nullptr, nullptr);
-      if (s != kInvalidSocket && !fits_in_select(s, clients.size() + 1)) {
-        close_socket(s);  // full: refuse the connection
-      } else if (s != kInvalidSocket) {
-        set_no_delay(s);
-        set_no_sigpipe(s);
-        const ClientId id = next_client++;
-        clients[id] = s;
-        gateway.on_connect(id);
-        std::printf("client %u connected (%zu connected)\n", id, clients.size());
-      }
-    }
-
-    // 3. Data from clients.
-    std::vector<ClientId> to_drop;
-    for (const auto& [id, s] : clients) {
-      if (!FD_ISSET(s, &readable)) continue;
-      const long n = recv_some(s, buf.data(), buf.size());
-      if (n <= 0 || !gateway.on_bytes(id, std::span<const std::uint8_t>(buf.data(), static_cast<std::size_t>(n)))) {
-        to_drop.push_back(id);
-      }
-    }
-    for (ClientId id : to_drop) drop(id);
-
-    // 4. Flush replies and market data to every client. Dropping a client
-    //    cancels its orders, which creates new market data for the others, so
-    //    repeat until a pass drops nobody.
-    do {
-      to_drop.clear();
-      for (const auto& [id, s] : clients) {
-        const auto out = gateway.take_output(id);
-        if (!out.empty() && !send_all(s, out.data(), out.size())) to_drop.push_back(id);
-      }
-      for (ClientId id : to_drop) drop(id);
-    } while (!to_drop.empty());
-  }
-  close_socket(listener);
+  Server server(listener, {.stp = stp, .log = true});
+  while (server.run_once()) {}
   return 0;
 }

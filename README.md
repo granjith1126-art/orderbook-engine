@@ -17,7 +17,9 @@ four are tested to produce exactly the same output.
   market-data feed.
 * **Exchange order types:** self-trade prevention, iceberg and stop orders, added
   for about 2% of v4's speed ([how](docs/design.md#12-self-trade-prevention-iceberg-and-stop-orders)).
-* **206 tests** on Linux (GCC, Clang) and Windows (MSVC), and again under
+* **FPGA module in Verilog** that keeps the best bid and ask with a fixed latency of
+  13 clock cycles, checked against the C++ engine in simulation ([how](fpga/README.md)).
+* **212 tests** on Linux (GCC, Clang) and Windows (MSVC), and again under
   AddressSanitizer and UndefinedBehaviorSanitizer.
 
 ## Architecture
@@ -176,6 +178,20 @@ Options: `--runs R` (default 5), `--orders N`, `--warmup N`, `--seed S`, `--cpu 
 (pin to a core), `--csv FILE`. [docs/design.md](docs/design.md#9-how-the-benchmark-is-measured-and-its-limits)
 explains the method and its limits.
 
+## Top of book on an FPGA
+
+[`fpga/`](fpga/README.md) has a Verilog module that does what a trading firm's
+hardware does with an exchange feed: take in every change of a price level and
+keep the best bid and ask. It accepts a change on every clock cycle and answers in
+exactly 13 cycles, using v4's bitmap idea in a pipeline. In simulation, all 43,712
+best bid/ask updates of two 100,000-request runs are identical to the C++ engine's. The
+open-source place-and-route tools give it 145 MHz on a Lattice ECP5 chip. It has
+not been run on a board.
+
+```bash
+fpga/run.sh       # needs Icarus Verilog: apt install iverilog
+```
+
 ## Project layout
 
 ```
@@ -192,15 +208,18 @@ include/obe/
   market_data_csv.hpp     market-data feed as CSV
   net/protocol.hpp        binary wire protocol: fixed-size little-endian messages
   net/gateway.hpp         socket-free gateway: framing, id mapping, routing, market data
+  net/server.hpp          TCP server: non-blocking select() loop around the gateway
   net/socket.hpp          tiny portable TCP wrapper (Winsock / BSD sockets)
   sim/order_generator.hpp realistic random order stream + apply() helper
   sim/order_csv.hpp       save and load order streams
+  sim/level_changes.hpp   book events as changes of price levels, the FPGA's input
 src/
   v1/order_book.cpp       v1 matching logic
   v2/order_book.cpp       v2 matching logic
   v3/order_book.cpp       v3 matching logic
   net/protocol.cpp        encode / decode
   net/gateway.cpp         gateway logic
+  net/server.cpp          server loop
   sim/order_generator.cpp generator implementation
   sim/order_csv.cpp       order file reading and writing
 tests/                    rule tests run on every version, differential, allocation, replay, network tests
@@ -209,8 +228,10 @@ tools/plot_latency.py     draws docs/latency.svg from benchmark CSV (no dependen
 apps/demo.cpp             readable demo that prints the ladder after each step
 apps/live_view.cpp        live terminal view: top 10 levels, recent trades, stats
 apps/replay.cpp           generate or load orders, write the market-data feed
-apps/gateway_server.cpp   TCP server: select() loop feeding the gateway
+apps/gateway_server.cpp   TCP server program
 apps/gateway_client.cpp   test client: sends generated orders, measures round trips
+apps/fpga_feed.cpp        writes the input of the FPGA simulation
+fpga/                     Verilog top-of-book module, testbenches, synthesis script
 docs/design.md            how and why it is built this way
 docs/windows-performance.md  a performance investigation, from symptom to fix
 ```
@@ -220,8 +241,8 @@ docs/windows-performance.md  a performance investigation, from symptom to fix
 * One instrument per book and one thread, by design. Real exchanges scale by
   running one engine per group of instruments.
 * The benchmark uses synthetic orders, not recorded market data.
-* The gateway's sends are blocking, so a client that stops reading can stall it.
-  Non-blocking sockets with a bounded queue per client would fix that.
+* The FPGA module covers the best bid and ask only: no network decoder, no order-id
+  table, and no board yet.
 * Self-trade prevention, iceberg and stop orders are in v1 and v4 only. v2 and v3
   are kept as steps in the performance story.
 * Not implemented: price bands, and recovery from a saved request log.

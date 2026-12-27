@@ -58,3 +58,16 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DOBE_SANITIZE=ON -DOBE_BUILD_BENCH=OFF
       - run: cmake --build build -j 4
       - run: ctest --test-dir build --output-on-failure
+
+  fpga:
+    name: FPGA simulation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends iverilog verilator
+      - name: Lint
+        run: verilator --lint-only -Wall --top-module top_of_book fpga/rtl/top_of_book.v fpga/rtl/msb_index.v
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOBE_BUILD_TESTS=OFF -DOBE_BUILD_BENCH=OFF
+      - run: cmake --build build -j 4 --target obe_replay obe_fpga_feed
+      - name: Compare the hardware with the C++ engine
+        run: fpga/run.sh

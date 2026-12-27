@@ -188,10 +188,13 @@ obe_client --TCP--> obe_server: select() loop --bytes--> Gateway --calls--> v4 b
 * **Limits on clients:** orders above 10^12 shares are rejected, because level
   totals are 64-bit sums that a few huge orders could overflow. Connections
   beyond what `select()` can watch are refused.
-* **Known weakness:** sends are blocking, so a client that stops reading will
-  eventually stall the loop for everyone. A production gateway would use
-  non-blocking sockets with a bounded queue per client and disconnect slow
-  readers, and would publish market data over UDP multicast.
+* **Slow clients** (`net/server.hpp`): with one thread, a `send()` that waits for
+  one client would make everyone wait. Client sockets are non-blocking, and what
+  does not fit in the operating system's buffer goes to that client's own queue. A
+  client with more than 4 MB waiting is disconnected and its orders are cancelled.
+  A test connects a client that never reads and checks that another one is still
+  answered. A production system would also publish market data over UDP multicast,
+  so that the number of listeners costs nothing.
 
 ## 11. Order files and the market-data feed
 
@@ -277,3 +280,9 @@ comparison.
 * An accounting test follows each order's open quantity from the events alone. At
   the end it must equal what the book holds, hidden parts included, and no owner
   may have traded with itself.
+
+## 13. The FPGA module
+
+`fpga/rtl/top_of_book.v` keeps the best bid and ask in hardware. Its design, the
+problems a pipeline brings, and how it is checked against the C++ engine are in
+[fpga/README.md](../fpga/README.md).

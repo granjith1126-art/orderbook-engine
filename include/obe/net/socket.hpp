@@ -18,11 +18,13 @@
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <cerrno>
 #endif
 
 namespace obe::net {
@@ -75,6 +77,25 @@ inline bool fits_in_select([[maybe_unused]] socket_t s, [[maybe_unused]] std::si
 #endif
 }
 
+// send() and recv() on this socket return at once instead of waiting. When they
+// could not do anything, they fail and would_block() is true.
+inline bool set_non_blocking(socket_t s) {
+#ifdef _WIN32
+  u_long on = 1;
+  return ioctlsocket(s, FIONBIO, &on) == 0;
+#else
+  const int flags = fcntl(s, F_GETFL, 0);
+  return flags != -1 && fcntl(s, F_SETFL, flags | O_NONBLOCK) != -1;
+#endif
+}
+inline bool would_block() {
+#ifdef _WIN32
+  return WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+  return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+#endif
+}
+
 // Listening socket on `port`, or kInvalidSocket on failure. By default only
 // programs on this computer can connect; `any_address` opens it to the network.
 inline socket_t listen_on(std::uint16_t port, bool any_address = false) {
@@ -110,10 +131,21 @@ inline socket_t connect_to(const std::string& host, std::uint16_t port) {
   return s;
 }
 
-// Send all bytes (send() may write only part of them). False on error.
+// Send up to `len` bytes. Returns how many were sent, or <0 on error.
+inline long send_some(socket_t s, const std::uint8_t* data, std::size_t len) {
+  constexpr std::size_t kMax = 1 << 20;  // Windows takes the length as an int
+  if (len > kMax) len = kMax;
+#ifdef _WIN32
+  return send(s, reinterpret_cast<const char*>(data), static_cast<int>(len), kSendFlags);
+#else
+  return static_cast<long>(send(s, data, len, kSendFlags));
+#endif
+}
+
+// Send all bytes, waiting as long as needed (blocking sockets only). False on error.
 inline bool send_all(socket_t s, const std::uint8_t* data, std::size_t len) {
   while (len > 0) {
-    const auto n = send(s, reinterpret_cast<const char*>(data), static_cast<int>(len), kSendFlags);
+    const long n = send_some(s, data, len);
     if (n <= 0) return false;
     data += n;
     len -= static_cast<std::size_t>(n);
